@@ -38,7 +38,7 @@ const NNNPARAM_CHANGEREADMESSAGECOLORSWITCH = 212;
 const NNNPARAM_CHANGESELECTMESSAGECOLORSWITCH = 213;
 
 const FRAME_INTERVAL_MS = 1000 / 60;
-const MAX_STEP_DT_MS = 50;
+const MAX_STEP_DT_MS = 250;
 const MAX_UI_SPRITE_PIXELS = 4 * 1024 * 1024;
 const utf8Decoder = new TextDecoder("utf-8", {fatal: false});
 const utf8Encoder = new TextEncoder();
@@ -509,6 +509,16 @@ function updateNativeParam(id, value) {
 
 function saveToFile(filePath, cacheIndex = -1, toastLabel = "保存成功") {
   if (!handle || onTitle || replaying) return false;
+  if (
+    currentFrame &&
+    currentFrame.wait !== WAIT_DIALOGUE &&
+    currentFrame.wait !== WAIT_CHOICE &&
+    currentFrame.wait !== WAIT_PLACE &&
+    !currentFrame.nativePanelSavable
+  ) {
+    renderer?.showToast("当前场景暂不可存档");
+    return false;
+  }
   const len = wasm._nnn_export_pc_save(handle, 0, 0, 0);
   if (len <= 0) {
     renderer?.showToast("保存失败");
@@ -797,6 +807,8 @@ function refreshSurfaceAndFrame(meta, forceDetails = false) {
     modal,
     movie: raw.movie,
     nativePanelMode: meta.nativePanelMode,
+    nativePanelSavable: meta.nativePanelSavable,
+    skipEffective: Boolean(raw.skipEffective),
   };
 
   autoMode = Boolean(raw.autoMode);
@@ -1388,11 +1400,19 @@ function stepFrame(now) {
       pendingAdvance = false;
       pendingChoice = 0;
 
-      // Auto-mode / skip progression once current line finishes revealing
-      if (!advance && currentFrame?.wait === WAIT_DIALOGUE) {
-        if ((skipActive || ctrlSkipHeld) && (currentFrame.alreadyRead || (paramsMap.get(NNNPARAM_SKIPMODE) ?? 0) !== 0)) {
-          advance = 1;
-        } else if (autoMode && textComplete && wasm._nnn_auto_ready(handle, dt, 1)) {
+      // Auto-mode / skip progression (matches upstream GameRunner.java:2077-2079)
+      const skipAll = (paramsMap.get(NNNPARAM_SKIPMODE) ?? 0) !== 0;
+      const skipping =
+        Boolean(currentFrame?.skipEffective) ||
+        ((skipActive || ctrlSkipHeld) && (Boolean(currentFrame?.alreadyRead) || skipAll));
+      if (!advance && currentFrame) {
+        if (currentFrame.wait === WAIT_DIALOGUE) {
+          if (skipping && textComplete) {
+            advance = 1;
+          } else if (autoMode && textComplete && wasm._nnn_auto_ready(handle, dt, 1)) {
+            advance = 1;
+          }
+        } else if (skipping && (currentFrame.wait === WAIT_DRAW || currentFrame.wait === WAIT_OVERLAP)) {
           advance = 1;
         }
       }

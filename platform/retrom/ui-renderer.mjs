@@ -1195,7 +1195,7 @@ export class SystemNnnRenderer {
       {id: 101, label: "音效音量", min: 0, max: 100, val: state.params.get(101) ?? 90},
       {id: 102, label: "语音音量", min: 0, max: 100, val: state.params.get(102) ?? 90},
       {id: 105, label: "文字速度", min: 0, max: 4, val: state.params.get(105) ?? 2},
-      {id: 107, label: "自动速度", min: 0, max: 100, val: state.params.get(107) ?? 50},
+      {id: 107, label: "自动速度", min: 0, max: 4, val: state.params.get(107) ?? 2},
       {id: 106, label: "窗口透明度", min: 0, max: 100, val: state.params.get(106) ?? 0},
     ];
 
