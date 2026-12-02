@@ -4573,7 +4573,9 @@ struct GameSession::Impl final : nnn::CScriptCallBack {
         const auto local_end=extended ? 2200U : 1000U;
         if (saved.vars.size()!=(extended ? 2224U : 1024U)) throw std::runtime_error("PC save variable layout differs from this game");
         std::copy_n(saved.vars.begin(),first_system_variable,vars.begin());
-        std::copy(saved.vars.begin()+system_variable_end,saved.vars.begin()+local_end,vars.begin()+system_variable_end);
+        const auto local_begin=static_cast<std::ptrdiff_t>(system_variable_end);
+        const auto local_last=static_cast<std::ptrdiff_t>(local_end);
+        std::copy(saved.vars.begin()+local_begin,saved.vars.begin()+local_last,vars.begin()+local_begin);
         if (cutins.enabled() && saved.cutin) cutins.words=*saved.cutin;
         if (omake && saved.omake) *omake=*saved.omake;
         load_pc_extensions(saved.extensions);

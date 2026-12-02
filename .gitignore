@@ -5,11 +5,18 @@
 !/.gitattributes
 !/README.md
 !/THIRD_PARTY_NOTICES.md
+!/THIRD-PARTY-NOTICES.md
+!/RETROM.md
+!/AGENTS.md
+!/retrom-fork.json
 !/LICENSE
 !/LICENSE.*
 !/core/
 !/platform/
 !/assets/
+!/tools/
+!/.github/
+/platform/retrom/node_modules/
 
 /core/PROVENANCE.json
 /platform/scene/PROVENANCE.json

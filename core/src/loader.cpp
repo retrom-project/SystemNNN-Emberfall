@@ -349,11 +349,12 @@ public:
 
 Status validate_program(Program& p) {
     const auto& w = p.words;
-    if (w.size() < legacy_header_words || w[0] > w.size() ||
-        (w[0] != legacy_header_words && w[0] != adjustment_header_words) ||
+    if (w.size() < classic16_header_words || w[0] > w.size() ||
+        (w[0] != classic16_header_words && w[0] != legacy_header_words && w[0] != adjustment_header_words) ||
         w[1] != identify_data || w[2] != data_header)
-        return failure(ErrorCode::InvalidFormat, "Invalid 20- or 32-word SPT header");
+        return failure(ErrorCode::InvalidFormat, "Invalid 16-, 20-, or 32-word SPT header");
     const Word header_words=w[0];
+    const bool has_extended_header=header_words>=legacy_header_words;
     const bool has_adjustments=header_words==adjustment_header_words;
     constexpr std::array<Word,4> magic{0x48545053U,0x45444145U,0x20203052U,0x00202020U};
     if (!std::equal(magic.begin(), magic.end(), w.begin()+12)) return failure(ErrorCode::UnsupportedFormat, "Expected SPTHEADER0", 12);
@@ -374,8 +375,10 @@ Status validate_program(Program& p) {
         return raw_table(pc,kind) ? pc : no_word;
     };
     const WordIndex message_record = header_table(5,0x44440002U);
-    const WordIndex string_record = header_table(7,0x44440001U);
-    WordIndex constant_record = header_table(18,0x44440004U);
+    WordIndex string_record = header_table(7,0x44440001U);
+    if (!has_adjustments && string_record == no_word && w[7] != w[5])
+        string_record = header_table(7,0x44440002U);
+    WordIndex constant_record = has_extended_header ? header_table(18,0x44440004U) : no_word;
     if (constant_record != no_word && w[constant_record] > w.size()-constant_record)
         constant_record = no_word;
     bool relocated_empty_constants = false;
@@ -415,12 +418,14 @@ Status validate_program(Program& p) {
     constexpr std::array<Word,7> kinds{0x44440002U,0x44440001U,0x44440004U,0x44440005U,0x44440006U,0x44440007U,0x44440008U};
     constexpr std::array<WordIndex,7> fields{5,7,18,20,21,22,23};
     std::array<Range,7> tables{};
-    // Some 20-word scripts omit the INT32 table and leave its pointer at zero.
-    const std::size_t legacy_table_count=w[18]==0 ? 2U : 3U;
+    // Classic 16-word scripts have no INT32 table; some 20-word scripts leave its pointer at zero.
+    const std::size_t legacy_table_count=(!has_extended_header || w[18]==0) ? 2U : 3U;
     const auto table_count=has_adjustments ? tables.size() : legacy_table_count;
     for (std::size_t i=0; i<table_count; ++i) {
         const WordIndex address = i == 2 && relocated_empty_constants ? constant_record+4 : w[fields[i]];
-        if (address < 4 || !table(address-4,kinds[i],tables[i])) return failure(ErrorCode::InvalidFormat,"Invalid base table pointer",fields[i]);
+        const bool ok = address >= 4 && (table(address-4,kinds[i],tables[i]) ||
+            (i == 1 && !has_adjustments && w[7] != w[5] && table(address-4,0x44440002U,tables[i])));
+        if (!ok) return failure(ErrorCode::InvalidFormat,"Invalid base table pointer",fields[i]);
     }
     auto status = read_text_table(w,tables[0],w[4],p.messages);
     if (!status) return status;
@@ -443,17 +448,30 @@ Status validate_program(Program& p) {
     for (WordIndex i=tables[2].first; i<tables[2].end; ++i) p.constants.push_back(value_from_word(w[i]));
     for (std::size_t i=3; i<table_count; ++i) {
         const Range range = tables[i];
-        p.adjustments[i-3].assign(w.begin()+range.first,w.begin()+range.end);
+        p.adjustments[i-3].assign(
+            w.begin()+static_cast<std::ptrdiff_t>(range.first),
+            w.begin()+static_cast<std::ptrdiff_t>(range.end));
     }
-    const bool has_labels=w[9] || w[16] || w[17] || w[8] || w[10];
+    const bool has_labels=w[9] || w[8] || w[10] || (has_extended_header && (w[16] || w[17]));
     if (has_labels) {
         Range labels, films, koma;
-        if (w[9]<4 || !table(w[9]-4,table_label,labels) || !table(w[16],table_label,films) || !table(w[17],table_label,koma) ||
-            w[8]!=labels.end-labels.first || w[10]>w[8] || films.end-films.first!=w[8]-w[10])
+        const bool has_film_koma = has_extended_header && (w[16] || w[17]);
+        if (w[9]<4 || !table(w[9]-4,table_label,labels) ||
+            w[8]!=labels.end-labels.first || w[10]>w[8] ||
+            (has_film_koma && (!table(w[16],table_label,films) || !table(w[17],table_label,koma) ||
+                               films.end-films.first!=w[8]-w[10])))
             return failure(ErrorCode::InvalidFormat,"Invalid label table pointers or counts",9);
-        p.labels.assign(w.begin()+labels.first,w.begin()+labels.end);
-        p.film_koma_offsets.assign(w.begin()+films.first,w.begin()+films.end);
-        p.koma_targets.assign(w.begin()+koma.first,w.begin()+koma.end);
+        p.labels.assign(
+            w.begin()+static_cast<std::ptrdiff_t>(labels.first),
+            w.begin()+static_cast<std::ptrdiff_t>(labels.end));
+        if (has_film_koma) {
+            p.film_koma_offsets.assign(
+                w.begin()+static_cast<std::ptrdiff_t>(films.first),
+                w.begin()+static_cast<std::ptrdiff_t>(films.end));
+            p.koma_targets.assign(
+                w.begin()+static_cast<std::ptrdiff_t>(koma.first),
+                w.begin()+static_cast<std::ptrdiff_t>(koma.end));
+        }
         const auto executable=[&](Word dest) {
             return dest<w.size() && p.record_index[dest]!=no_word &&
                    p.records[p.record_index[dest]].identify!=identify_data;

@@ -8,6 +8,7 @@
 
 namespace nnn::detail {
 
+inline constexpr Word classic16_header_words = 16;
 inline constexpr Word legacy_header_words = 20;
 inline constexpr Word adjustment_header_words = 32;
 inline constexpr Word identify_data = 0x66660001;

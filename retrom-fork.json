@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "forkRepository": "https://github.com/retrom-project/SystemNNN-Emberfall",
+  "defaultBranch": "retrom/0.8.1",
+  "upstreamMirrorBranch": "main",
+  "upstreams": [
+    {
+      "role": "engine",
+      "repository": "https://github.com/SIRENA-Core/SystemNNN-Emberfall",
+      "refType": "TAG",
+      "ref": "v0.8.1",
+      "commit": "546d521b8ba7a3dd3e1d93fa0743dbc11a1143a6"
+    }
+  ],
+  "releaseTagPattern": "^retrom-core-0\\.8\\.1-r[1-9][0-9]*(-rc\\.[1-9][0-9]*)?$",
+  "adapterAbi": "systemnnn-host-v1",
+  "releaseAssets": [
+    "systemnnn.mjs",
+    "systemnnn-worker.mjs",
+    "systemnnn.wasm",
+    "audio-worklet.mjs",
+    "font.ttf",
+    "LICENSE",
+    "FONT-OFL.txt",
+    "THIRD-PARTY-NOTICES.md",
+    "systemnnn-source.tar.gz",
+    "rpg-runtime-release.json"
+  ]
+}

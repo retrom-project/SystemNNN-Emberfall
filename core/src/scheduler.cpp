@@ -258,7 +258,7 @@ std::optional<Word> CExecScript::saved_selection_id() const {
     if (!program_ || !selection_) return {};
     const auto* previous=before_instruction(*program_,pc_);
     if (!previous || previous->identify!=detail::identify_systemcommand || previous->code!=detail::command_select) return {};
-    if (program_->words.front()==detail::legacy_header_words) {
+    if (program_->words.front()!=detail::adjustment_header_words) {
         const auto offset=4U+selection_->options.size()+selection_->messages.size();
         if (offset>=previous->length) return {};
         return program_->words[previous->pc+offset];
@@ -286,7 +286,7 @@ Status ScriptScheduler::restore_pc_positions(ScriptMode active,const std::array<
         auto loaded=vm->LoadFile(path,parameters_,reader_,registry,ScriptControlProfile::Foreground);
         if (!loaded) return loaded;
         const auto& program=*vm->program_;
-        const bool legacy=program.words.front()==detail::legacy_header_words;
+        const bool legacy=program.words.front()!=detail::adjustment_header_words;
         if (legacy && (adjustment_ids || relocate))
             return invalid(saved.pc,"Legacy PC save requires the matching script version and raw positions");
         const auto* command=command_adjustment(program,saved.command_call);
