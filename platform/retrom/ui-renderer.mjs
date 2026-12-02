@@ -5,6 +5,7 @@
 
 import {
   buttonHitTest,
+  ButtonSetup,
   clamp,
   loadBgmCatalog,
   loadCgCatalog,
@@ -403,8 +404,8 @@ export class SystemNnnRenderer {
     // 6. Story Controls (game-defined toolbar / optionButton / quickSave / quickLoad / etc.)
     this.renderStoryControls(ctx, frame, state, elapsed);
 
-    // 7. Auto / Skip subtle status badge (top-left if active)
-    if (state.autoMode || state.skipActive) {
+    // 7. Auto / Skip subtle status badge (top-left if active during interactive play)
+    if (state.skipActive || (state.autoMode && frame.optionsAllowed)) {
       const tag = state.skipActive ? "SKIP" : "AUTO";
       ctx.save();
       drawRoundRect(ctx, 12, 12, 66, 24, 5);
@@ -828,19 +829,45 @@ export class SystemNnnRenderer {
     ];
     const labels = ["保存进度", "读取存档", "环境设定", "隐藏界面", "快进", "历史记录", "自动播放", "继续游戏", "返回标题"];
     const actions = ["SAVE", "LOAD", "CONFIG", "HIDE", "SKIP", "BACKLOG", "AUTO", "RESUME", "TITLE"];
-    const defaultYs = [67, 115, 163, 259, 307, 211, 357, 404, 525];
 
-    const hasSkinnedButtons = cfg.has("Menu1Button1FileName") || cfg.has("Menu1Button1PrintX");
+    const hasSkinnedButtons =
+      cfg.has("Menu1Button1FileName") || cfg.has("Menu1Button1PrintX") || cfg.has("optionPrintX");
+    const slotNums = keys.map((k, i) => cfg.number(k, i + 1));
+    const maxSlot = Math.max(9, ...slotNums.filter(n => n > 0));
+    const slotLayouts = new Map();
+    if (hasSkinnedButtons) {
+      const nextX = cfg.number("menuNextX", cfg.number("optionPrintNextX", 0));
+      const baseW = clamp(cfg.number("Menu1Button1SizeX", cfg.number("optionSizeX", 220)), 24, this.width);
+      const baseH = clamp(cfg.number("Menu1Button1SizeY", cfg.number("optionSizeY", 44)), 20, this.height);
+      const nextY = cfg.number("menuNextY", cfg.number("optionPrintNextY", baseH));
+      const startX = cfg.number("Menu1Button1PrintX", cfg.number("optionPrintX", Math.round((this.width - baseW) / 2)));
+      const startY = cfg.number("Menu1Button1PrintY", cfg.number("optionPrintY", 67));
+      let curX = startX;
+      let curY = startY;
+      let prevSetup = null;
+      for (let slot = 1; slot <= maxSlot; slot += 1) {
+        const tag = `Menu1Button${slot}`;
+        curX = cfg.number(`${tag}PrintX`, slot === 1 ? startX : curX + nextX);
+        curY = cfg.number(`${tag}PrintY`, slot === 1 ? startY : curY + nextY);
+        const setup = new ButtonSetup(cfg, tag, prevSetup, false);
+        prevSetup = setup;
+        const w = clamp(cfg.number(`${tag}SizeX`, setup.width || baseW), 24, this.width);
+        const h = clamp(cfg.number(`${tag}SizeY`, setup.height || baseH), 20, this.height);
+        const spec = makeSetupSpec({...setup, width: w, height: h});
+        slotLayouts.set(slot, {x: curX, y: curY, w, h, spec});
+      }
+    }
+
     for (let i = 0; i < keys.length; i += 1) {
-      const n = cfg.number(keys[i], i + 1);
+      const n = slotNums[i];
       if (n <= 0) continue;
-      const tag = `Menu1Button${n}`;
-      const w = clamp(cfg.number(`${tag}SizeX`, cfg.number("Menu1Button1SizeX", 220)), 24, this.width);
-      const h = clamp(cfg.number(`${tag}SizeY`, cfg.number("Menu1Button1SizeY", 44)), 20, this.height);
-      const x = hasSkinnedButtons ? cfg.number(`${tag}PrintX`, Math.round((this.width - w) / 2)) : Math.round((this.width - w) / 2);
-      const y = hasSkinnedButtons ? cfg.number(`${tag}PrintY`, defaultYs[i]) : 70 + i * 52;
-      const spec = makeButtonSpec(cfg, tag, "Menu1Button1", w, h);
-      const sprite = this.assets.image(spec.image);
+      const layout = slotLayouts.get(n);
+      const w = layout ? layout.w : 220;
+      const h = layout ? layout.h : 44;
+      const x = layout ? layout.x : Math.round((this.width - w) / 2);
+      const y = layout ? layout.y : 70 + i * 52;
+      const spec = layout ? layout.spec : null;
+      const sprite = spec ? this.assets.image(spec.image) : null;
       const act = actions[i];
       const enabled = !state.replaying || (act !== "SAVE" && act !== "LOAD");
       const btn = {
@@ -854,7 +881,7 @@ export class SystemNnnRenderer {
         spec,
         sprite,
         onClick: () => {
-          this.cb.onPlaySe(spec.sound, spec.voice);
+          if (spec) this.cb.onPlaySe(spec.sound, spec.voice);
           this.cb.onMenuAction(act);
         },
       };

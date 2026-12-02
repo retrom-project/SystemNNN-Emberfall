@@ -30,6 +30,13 @@ const WAIT_NATIVE_PANEL = 10;
 const MODAL_NAME_INPUT = 29;
 const MODAL_KANJI_INPUT = 46;
 
+const NNNPARAM_SKIPMODE = 2;
+const NNNPARAM_AUTOMODE = 6;
+const NNNPARAM_MESSAGESPEED = 105;
+const NNNPARAM_WINDOWPERCENT = 106;
+const NNNPARAM_CHANGEREADMESSAGECOLORSWITCH = 212;
+const NNNPARAM_CHANGESELECTMESSAGECOLORSWITCH = 213;
+
 const FRAME_INTERVAL_MS = 1000 / 60;
 const MAX_STEP_DT_MS = 50;
 const MAX_UI_SPRITE_PIXELS = 4 * 1024 * 1024;
@@ -799,7 +806,7 @@ function refreshSurfaceAndFrame(meta, forceDetails = false) {
   const glyphCount = [...bodyMarkup.text].length;
   if (meta.wait === WAIT_DIALOGUE && meta.dialogueSeq !== prevSeq) {
     wasm._nnn_set_text_length(handle, glyphCount, -1);
-    const speed = paramsMap.get(105) ?? 2;
+    const speed = paramsMap.get(NNNPARAM_MESSAGESPEED) ?? 2;
     if (speed >= 4 || skipActive || ctrlSkipHeld) {
       visibleGlyphs = glyphCount;
       textComplete = true;
@@ -994,7 +1001,7 @@ const rendererCallbacks = {
       renderer.uiHidden = !renderer.uiHidden;
     } else if (action === "AUTO") {
       autoMode = !autoMode;
-      updateNativeParam(200, autoMode ? 1 : 0);
+      updateNativeParam(NNNPARAM_AUTOMODE, autoMode ? 1 : 0);
       renderer.showToast(autoMode ? "自动播放：开" : "自动播放：关", 1200);
     } else if (action === "SKIP") {
       skipActive = !skipActive;
@@ -1030,7 +1037,7 @@ const rendererCallbacks = {
     } else if (action === "AUTO") {
       renderer.screen = "STORY";
       autoMode = !autoMode;
-      updateNativeParam(200, autoMode ? 1 : 0);
+      updateNativeParam(NNNPARAM_AUTOMODE, autoMode ? 1 : 0);
     } else if (action === "SKIP") {
       renderer.screen = "STORY";
       skipActive = !skipActive;
@@ -1146,11 +1153,14 @@ function requestStoryAdvance() {
   }
   if (autoMode) {
     autoMode = false;
-    updateNativeParam(200, 0);
+    updateNativeParam(NNNPARAM_AUTOMODE, 0);
   }
   if (skipActive) {
     skipActive = false;
     wasm._nnn_set_skip(handle, 0);
+  }
+  if (currentFrame?.wait === WAIT_DRAW || currentFrame?.wait === WAIT_OVERLAP) {
+    if (!wasm._nnn_request_advance(handle)) return;
   }
   if (currentFrame?.wait === WAIT_DIALOGUE && !textComplete) {
     // Instantly complete typewriter reveal on first click without stalling WASM
@@ -1159,6 +1169,9 @@ function requestStoryAdvance() {
     textComplete = true;
     wasm._nnn_text_characters(handle, 1_000_000);
     return;
+  }
+  if (currentFrame?.wait === WAIT_DIALOGUE) {
+    if (!wasm._nnn_request_advance(handle)) return;
   }
   if (currentFrame?.wait === WAIT_CHOICE) {
     if (renderer.choiceFocus >= 0 && renderer.choiceFocus < currentFrame.choices.length) {
@@ -1236,7 +1249,9 @@ function applyInput(input) {
     }
 
     if (renderer.confirmModal) {
-      if (code === "ArrowLeft" || code === "ArrowRight" || code === "Tab") {
+      if (code === "Backspace") {
+        renderer.confirmModal.onCancel();
+      } else if (code === "ArrowLeft" || code === "ArrowRight" || code === "Tab") {
         renderer.moveFocus(1);
       } else if (code === "Enter" || code === "Space") {
         if (!renderer.activateFocused()) {
@@ -1269,6 +1284,8 @@ function applyInput(input) {
         }
       } else if (code === "KeyA" && !repeat) {
         rendererCallbacks.onStoryAction("AUTO");
+      } else if (code === "KeyM" && !repeat) {
+        rendererCallbacks.onStoryAction("MENU");
       } else if (code === "KeyS" && !repeat) {
         rendererCallbacks.onStoryAction("SAVE");
       } else if (code === "KeyL" && !repeat) {
@@ -1286,6 +1303,10 @@ function applyInput(input) {
     }
 
     // Menu / Title / Slots / Settings / Gallery / Modal navigation
+    if (code === "Backspace" || (code === "KeyM" && renderer.screen === "MENU")) {
+      if (renderer.screen !== "TITLE") closeOverlay();
+      return;
+    }
     if (code === "ArrowUp" || code === "ArrowLeft") {
       renderer.moveFocus(-1);
     } else if (code === "ArrowDown" || code === "ArrowRight" || code === "Tab") {
@@ -1326,9 +1347,9 @@ function buildRenderState() {
     skipActive: skipActive || ctrlSkipHeld,
     replaying,
     hasQuickSave: hasQuickSave(),
-    windowOpacity: clamp(100 - (paramsMap.get(106) ?? 0), 0, 100),
-    changeReadColor: (paramsMap.get(212) ?? 0) !== 0,
-    changeSelectColor: (paramsMap.get(213) ?? 0) !== 0,
+    windowOpacity: clamp(100 - (paramsMap.get(NNNPARAM_WINDOWPERCENT) ?? 0), 0, 100),
+    changeReadColor: (paramsMap.get(NNNPARAM_CHANGEREADMESSAGECOLORSWITCH) ?? 0) !== 0,
+    changeSelectColor: (paramsMap.get(NNNPARAM_CHANGESELECTMESSAGECOLORSWITCH) ?? 0) !== 0,
     messageWindowIndex: auxState[1] || 0,
     params: paramsMap,
     slotLayout: renderer.screen === "SAVE" ? saveLayout : loadLayout,
@@ -1369,7 +1390,7 @@ function stepFrame(now) {
 
       // Auto-mode / skip progression once current line finishes revealing
       if (!advance && currentFrame?.wait === WAIT_DIALOGUE) {
-        if ((skipActive || ctrlSkipHeld) && (currentFrame.alreadyRead || (paramsMap.get(2) ?? 0) !== 0)) {
+        if ((skipActive || ctrlSkipHeld) && (currentFrame.alreadyRead || (paramsMap.get(NNNPARAM_SKIPMODE) ?? 0) !== 0)) {
           advance = 1;
         } else if (autoMode && textComplete && wasm._nnn_auto_ready(handle, dt, 1)) {
           advance = 1;
