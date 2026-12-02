@@ -815,16 +815,19 @@ function refreshSurfaceAndFrame(meta, forceDetails = false) {
   skipActive = Boolean(raw.skipActive);
 
   // Sync typewriter character count with Emberfall session
-  const glyphCount = [...bodyMarkup.text].length;
-  if (meta.wait === WAIT_DIALOGUE && meta.dialogueSeq !== prevSeq) {
+  // Note: nnn_text_characters(handle, dt) returns the *delta* revealed in this step, not the total!
+  const glyphCount = bodyMarkup.glyphCount;
+  if (meta.wait === WAIT_DIALOGUE && (meta.dialogueSeq !== prevSeq || forceDetails)) {
     wasm._nnn_set_text_length(handle, glyphCount, -1);
     const speed = paramsMap.get(NNNPARAM_MESSAGESPEED) ?? 2;
-    if (speed >= 4 || skipActive || ctrlSkipHeld) {
+    if (speed >= 4 || skipActive || ctrlSkipHeld || currentFrame.skipEffective) {
       visibleGlyphs = glyphCount;
       textComplete = true;
       wasm._nnn_text_characters(handle, 1_000_000);
     } else {
-      visibleGlyphs = Math.min(glyphCount, wasm._nnn_text_characters(handle, 0));
+      const initial = Math.max(0, raw.visibleText || 0);
+      const delta = wasm._nnn_text_characters(handle, 0);
+      visibleGlyphs = Math.min(glyphCount, initial + delta);
       textComplete = visibleGlyphs >= glyphCount;
     }
     if (raw.messageId > 0) {
@@ -1176,10 +1179,10 @@ function requestStoryAdvance() {
   }
   if (currentFrame?.wait === WAIT_DIALOGUE && !textComplete) {
     // Instantly complete typewriter reveal on first click without stalling WASM
-    const total = [...currentFrame.bodyMarkup.text].length;
+    const total = currentFrame.bodyMarkup.glyphCount;
+    wasm._nnn_request_advance(handle);
     visibleGlyphs = total;
     textComplete = true;
-    wasm._nnn_text_characters(handle, 1_000_000);
     return;
   }
   if (currentFrame?.wait === WAIT_DIALOGUE) {
@@ -1388,10 +1391,11 @@ function stepFrame(now) {
         }
       }
     } else if (renderer.screen === "STORY" || renderer.screen === "MODAL") {
-      // Advance typewriter text during dialogue
+      // Advance typewriter text during dialogue (nnn_text_characters returns delta revealed this tick)
       if (currentFrame?.wait === WAIT_DIALOGUE && !textComplete) {
-        const total = [...currentFrame.bodyMarkup.text].length;
-        visibleGlyphs = Math.min(total, wasm._nnn_text_characters(handle, dt));
+        const total = currentFrame.bodyMarkup.glyphCount;
+        const delta = wasm._nnn_text_characters(handle, dt);
+        visibleGlyphs = Math.min(total, visibleGlyphs + delta);
         textComplete = visibleGlyphs >= total;
       }
 
