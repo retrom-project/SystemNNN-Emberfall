@@ -242,8 +242,12 @@ function scoreDecodedText(text) {
       // Common CJK unified ideographs
       score += 3;
       halfKanaRun = 0;
-    } else if (c >= 0x3000 && c <= 0x303f || c >= 0xff01 && c <= 0xff60) {
-      // Full-width CJK punctuation (。、「」！？ etc.)
+    } else if (
+      (c >= 0x3000 && c <= 0x303f) ||
+      (c >= 0xff01 && c <= 0xff60) ||
+      (c >= 0x2010 && c <= 0x203b)
+    ) {
+      // Full-width CJK & general literary punctuation (。、「」！？…—― etc.)
       score += 4;
       halfKanaRun = 0;
     } else if (c >= 0xff61 && c <= 0xff9f) {
@@ -257,6 +261,28 @@ function scoreDecodedText(text) {
     } else {
       halfKanaRun = 0;
     }
+  }
+  return score;
+}
+
+function scoreGbkByteDistribution(bytes) {
+  let score = 0;
+  for (let i = 0; i < bytes.length;) {
+    const b0 = bytes[i];
+    if (b0 < 0x80) {
+      i += 1;
+      continue;
+    }
+    if (i + 1 >= bytes.length) break;
+    const b1 = bytes[i + 1];
+    if (b0 >= 0xa1 && b0 <= 0xf7 && b1 >= 0xa1 && b1 <= 0xfe) {
+      // Standard GB2312 Simplified Chinese plane
+      score += 2;
+    } else if (b0 >= 0x81 && b0 <= 0xa0) {
+      // GBK/3-4 rare extension plane (overlaps Shift-JIS punctuation/kana/JIS1)
+      score -= 5;
+    }
+    i += 2;
   }
   return score;
 }
@@ -301,7 +327,7 @@ export function classifyAutoEncoding(bytes) {
   if (cp932Valid && !gbkValid) return "cp932";
 
   const cpScore = scoreDecodedText(cp932Text) + (cp932Valid ? 4 : -10);
-  const gbkScore = scoreDecodedText(gbkText) + (gbkValid ? 4 : -10);
+  const gbkScore = scoreDecodedText(gbkText) + scoreGbkByteDistribution(bytes) + (gbkValid ? 4 : -10);
   if (gbkScore > cpScore + 4) return "gbk";
   return "cp932";
 }

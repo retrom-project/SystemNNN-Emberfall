@@ -1523,6 +1523,7 @@ async function start(message) {
 
   wasm = await createSystemNnnWasm({
     locateFile: path => (path.endsWith(".wasm") ? message.wasmURL : path),
+    printErr: () => {},
   });
 
   vfs = new ContentIoVfs(message.files, readAtSync);
