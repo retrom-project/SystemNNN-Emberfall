@@ -562,7 +562,10 @@ function loadFromFile(filePath, toastLabel = "读取成功") {
   const bPtr = allocBytes(bytes);
   try {
     cand = openFreshHandle(false);
-    const ok = wasm._nnn_restore_pc_save(cand, bPtr, bytes.length, handle, metaPtr);
+    // Only pass previous_handle when transitioning from an active story session;
+    // Title / UI-background handles (backspt) are not story sessions and would be rejected.
+    const prevStory = !onTitle && !replaying ? handle : 0;
+    const ok = wasm._nnn_restore_pc_save(cand, bPtr, bytes.length, prevStory, metaPtr);
     if (!ok) {
       wasm._nnn_close(cand);
       cand = 0;
