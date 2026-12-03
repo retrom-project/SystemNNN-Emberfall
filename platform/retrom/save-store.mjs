@@ -19,6 +19,16 @@ export function savePath(path) {
   return path.toLowerCase();
 }
 
+// GameSession::inspect_pc_save packs PcSavePreview::time (7 elements, weekday omitted) as:
+// [year, month, day, hour, minute, second, millisecond].
+export function formatPcSaveTime(time) {
+  if (!Array.isArray(time) || time.length < 5) return "";
+  const [year, month, day, hour, minute] = time;
+  if (!Number.isInteger(year) || year <= 0) return "";
+  const pad2 = n => String(Math.max(0, Number.isFinite(n) ? Math.trunc(n) : 0)).padStart(2, "0");
+  return `${year}/${pad2(month)}/${pad2(day)} ${pad2(hour)}:${pad2(minute)}`;
+}
+
 export class SaveStore {
   constructor(scope, snapshot = null) {
     this.scope = scope;

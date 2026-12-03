@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {ContentIoVfs} from "./vfs.mjs";
+import {formatPcSaveTime} from "./save-store.mjs";
 import {base64ToBytes, GameTextDecoder} from "./text-decoder.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -73,15 +74,70 @@ test("WASM core loads synthetic fixture through ContentIoVfs, steps dialogue, ex
   const dec = new GameTextDecoder(null, null, "auto");
   assert.equal(typeof dec.decode(base64ToBytes(det.bodyB64)), "string");
 
-  // Export PC save and restore on a fresh handle
+  // Export PC save and verify nnn_inspect_pc_save_json timestamp layout + restore on a fresh handle
+  const beforeSave = new Date();
   const saveLen = wasm._nnn_export_pc_save(h1, 0, 0, 0);
+  const afterSave = new Date();
   assert.ok(saveLen > 128);
   const saveBytes = wasm.HEAPU8.slice(wasm._nnn_buf_ptr(), wasm._nnn_buf_ptr() + saveLen);
 
-  const h2 = wasm._nnn_open(rootPtr, 48000, tok, 0);
-  assert.ok(h2 > 0);
   const sPtr = wasm._malloc(saveBytes.length);
   wasm.HEAPU8.set(saveBytes, sPtr);
+
+  // Inspect live exported PC save header: verify time = [year, month, day, hour, minute, second, ms]
+  const liveInspectLen = wasm._nnn_inspect_pc_save_json(sPtr, saveBytes.length, 256 * 256);
+  assert.ok(liveInspectLen > 0);
+  const liveInfo = JSON.parse(
+    new TextDecoder().decode(wasm.HEAPU8.slice(wasm._nnn_buf_ptr(), wasm._nnn_buf_ptr() + liveInspectLen)),
+  );
+  assert.equal(liveInfo.time.length, 7);
+  const liveFormatted = formatPcSaveTime(liveInfo.time);
+  const pad2 = n => String(n).padStart(2, "0");
+  const expectedBefore = `${beforeSave.getFullYear()}/${pad2(beforeSave.getMonth() + 1)}/${pad2(beforeSave.getDate())} ${pad2(beforeSave.getHours())}:${pad2(beforeSave.getMinutes())}`;
+  const expectedAfter = `${afterSave.getFullYear()}/${pad2(afterSave.getMonth() + 1)}/${pad2(afterSave.getDate())} ${pad2(afterSave.getHours())}:${pad2(afterSave.getMinutes())}`;
+  assert.ok(
+    liveFormatted === expectedBefore || liveFormatted === expectedAfter,
+    `expected ${expectedBefore} or ${expectedAfter}, got ${liveFormatted} (raw=${JSON.stringify(liveInfo.time)})`,
+  );
+
+  // Patch deterministic GAMESTATUS timestamp (weekday=4, hour=9, minute=59, second=52) in real PC save bytes
+  // and verify nnn_inspect_pc_save_json + formatPcSaveTime yield exact "2026/12/03 09:59" (not "59:52")!
+  const patched = saveBytes.slice();
+  const tag = new TextEncoder().encode("GAMESTATUS\0");
+  let tagIdx = -1;
+  for (let i = 0; i <= patched.length - tag.length; i += 1) {
+    let ok = true;
+    for (let j = 0; j < tag.length; j += 1) {
+      if (patched[i + j] !== tag[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      tagIdx = i;
+      break;
+    }
+  }
+  assert.ok(tagIdx >= 16, "GAMESTATUS header not found in exported PC save");
+  const statusBase = tagIdx - 16;
+  const view = new DataView(patched.buffer, patched.byteOffset, patched.byteLength);
+  const fixedDateTime = [2026, 12, 3, 4, 9, 59, 52, 123];
+  for (let i = 0; i < fixedDateTime.length; i += 1) {
+    view.setInt32(statusBase + 32 + i * 4, fixedDateTime[i], true);
+  }
+  const pPtr = wasm._malloc(patched.length);
+  wasm.HEAPU8.set(patched, pPtr);
+  const patchedInspectLen = wasm._nnn_inspect_pc_save_json(pPtr, patched.length, 256 * 256);
+  wasm._free(pPtr);
+  assert.ok(patchedInspectLen > 0);
+  const patchedInfo = JSON.parse(
+    new TextDecoder().decode(wasm.HEAPU8.slice(wasm._nnn_buf_ptr(), wasm._nnn_buf_ptr() + patchedInspectLen)),
+  );
+  assert.deepEqual(patchedInfo.time, [2026, 12, 3, 9, 59, 52, 123]);
+  assert.equal(formatPcSaveTime(patchedInfo.time), "2026/12/03 09:59");
+
+  const h2 = wasm._nnn_open(rootPtr, 48000, tok, 0);
+  assert.ok(h2 > 0);
   assert.equal(wasm._nnn_restore_pc_save(h2, sPtr, saveBytes.length, h1, metaPtr), 1);
 
   wasm._free(sPtr);

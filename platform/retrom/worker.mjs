@@ -11,7 +11,7 @@ import {
   GameTextDecoder,
   latin1ToBytes,
 } from "./text-decoder.mjs";
-import {SaveStore} from "./save-store.mjs";
+import {formatPcSaveTime, SaveStore} from "./save-store.mjs";
 import {buildSaveLayout, clamp, GameUiAssets, parseDialogueMarkup} from "./ui-assets.mjs";
 import {SystemNnnRenderer} from "./ui-renderer.mjs";
 
@@ -272,12 +272,7 @@ function inspectSaveBytes(bytes) {
     const len = wasm._nnn_inspect_pc_save_json(ptr, bytes.length, 256 * 256);
     if (len <= 0) return {exists: true, corrupt: true, timeText: "损坏", summary: "", thumbCanvas: null};
     const info = JSON.parse(readBufString());
-    const t = Array.isArray(info.time) ? info.time : [];
-    const pad2 = n => String(n || 0).padStart(2, "0");
-    const timeText =
-      t.length >= 6 && t[0] > 0
-        ? `${t[0]}/${pad2(t[1])}/${pad2(t[2])} ${pad2(t[4])}:${pad2(t[5])}`
-        : "";
+    const timeText = formatPcSaveTime(info.time);
     let summary = "";
     if (info.summaryB64) {
       try {

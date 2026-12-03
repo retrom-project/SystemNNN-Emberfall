@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {SaveStore, savePath, progressPattern} from "./save-store.mjs";
+import {formatPcSaveTime, SaveStore, savePath, progressPattern} from "./save-store.mjs";
+
+test("formatPcSaveTime formats PcSavePreview::time [Y,M,D,H,Min,Sec,Ms] as YYYY/MM/DD HH:MM", () => {
+  // Regression test: index 3 is hour and index 4 is minute (weekday is omitted by inspect_pc_save).
+  // Must format 04:59, never 59:52 (minute:second).
+  assert.equal(formatPcSaveTime([2026, 12, 3, 4, 59, 52, 0]), "2026/12/03 04:59");
+  assert.equal(formatPcSaveTime([2026, 1, 5, 0, 7, 45, 999]), "2026/01/05 00:07");
+  assert.equal(formatPcSaveTime([2026, 12, 31, 23, 59, 59, 0]), "2026/12/31 23:59");
+  assert.equal(formatPcSaveTime([0, 0, 0, 0, 0, 0, 0]), "");
+  assert.equal(formatPcSaveTime([]), "");
+  assert.equal(formatPcSaveTime(null), "");
+});
 
 test("savePath validates and normalizes relative paths", () => {
   assert.equal(savePath("Data001.sav"), "data001.sav");
