@@ -3,7 +3,6 @@ on:
   pull_request:
     branches: [retrom/0.8.1]
   push:
-    branches: [retrom/0.8.1]
     tags: [retrom-core-0.8.1-r*]
 permissions:
   contents: read
