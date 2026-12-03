@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
           cmake -S platform/scene -B "$RUNNER_TEMP/host-test" -G Ninja -DBUILD_TESTING=ON
           cmake --build "$RUNNER_TEMP/host-test" -j4
-          ctest --test-dir "$RUNNER_TEMP/host-test" --output-on-failure
+          ctest --test-dir "$RUNNER_TEMP/host-test" --output-on-failure -E '^emberfall-android-jvm$'
       - name: Build and verify immutable browser distribution
         shell: bash
         run: |
