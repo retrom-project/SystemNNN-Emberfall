@@ -982,6 +982,111 @@ int main() {
         reject(translated_text_tables(true),"nonempty constant pool is never inferred");
     });
 
+    suite.test("appended translated text pools after final DATA table load cleanly and stay bounded",[] {
+        const auto pack_text=[](const std::string& s, Byte pad = 0) {
+            std::vector<Word> out;
+            std::vector<Byte> bytes(s.begin(), s.end());
+            bytes.push_back(0);
+            while (bytes.size() % 4U) bytes.push_back(pad);
+            for (std::size_t i = 0; i < bytes.size(); i += 4U) {
+                out.push_back(Word{bytes[i]} | (Word{bytes[i+1U]} << 8U) |
+                              (Word{bytes[i+2U]} << 16U) | (Word{bytes[i+3U]} << 24U));
+            }
+            return out;
+        };
+        const auto make_appended=[&](bool legacy20, const std::string& tail_msg, const std::string& tail_str, Byte pad = 0) {
+            const Word hdr = legacy20 ? 20U : 32U;
+            std::vector<Word> w(hdr, 0);
+            w[0]=hdr; w[1]=data; w[2]=0x55550001U;
+            w[12]=0x48545053U; w[13]=0x45444145U; w[14]=0x20203052U; w[15]=0x00202020U;
+            // PRINT(0), STORYNAME(0=local), STORYNAME(1=tail), END
+            w.insert(w.end(), {6,0x66660006U,print_code,0,0,0,
+                               5,0x66660007U,story_code,1,0,
+                               5,0x66660007U,story_code,1,1,
+                               3,control,end_code});
+            const auto add_table=[&](Word kind, Word field, const std::vector<Word>& payload) {
+                w[field]=static_cast<Word>(w.size()+4U);
+                w.insert(w.end(),{4U+static_cast<Word>(payload.size()),data,0x55550002U,kind});
+                w.insert(w.end(),payload.begin(),payload.end());
+            };
+            w[4]=1;
+            const Word msg_tbl_at=static_cast<Word>(w.size()+4U);
+            add_table(0x44440002U,5,{0,0x444c4fU}); // old in-table payload "OLD\0"
+            w[6]=2;
+            const Word str_tbl_at=static_cast<Word>(w.size()+4U);
+            const Word local_str_ptr=str_tbl_at+2U;
+            add_table(0x44440001U,7,{local_str_ptr,0,0x434f4cU}); // "LOC\0"
+            if (!legacy20) {
+                add_table(0x44440004U,18,{});
+                for (const auto& t:std::vector<std::pair<Word,Word>>{{20,0x44440005U},{21,0x44440006U},{22,0x44440007U},{23,0x44440008U}})
+                    add_table(t.second,t.first,{});
+            }
+            const Word tail_msg_ptr=static_cast<Word>(w.size());
+            const auto tm=pack_text(tail_msg,pad);
+            w.insert(w.end(),tm.begin(),tm.end());
+            const Word tail_str_ptr=static_cast<Word>(w.size());
+            const auto ts=pack_text(tail_str,pad);
+            w.insert(w.end(),ts.begin(),ts.end());
+            w[msg_tbl_at]=tail_msg_ptr;
+            w[str_tbl_at+1U]=tail_str_ptr;
+            return w;
+        };
+
+        for (const bool legacy20 : {false, true}) {
+            auto words = make_appended(legacy20, "TRANSLATED_MSG", "TAIL_STR", 0xaa);
+            Callback cb; nnn::CExecScript vm(cb);
+            status_is(vm.LoadBytes(default_encrypt(words)), ErrorCode::Ok, legacy20 ? "legacy20 appended" : "adj32 appended");
+            const auto first = vm.Exec(1000);
+            status_is(first.status, ErrorCode::Ok, "appended PRINT");
+            require(first.return_code == print_code && cb.events.size() == 1 &&
+                    cb.events[0].text == "TRANSLATED_MSG", "appended message text mismatch");
+            const auto second = vm.Exec(1000);
+            status_is(second.status, ErrorCode::Ok, "appended STORYNAME/END");
+            require(second.return_code == end_code && cb.events.size() == 3 &&
+                    cb.events[1].text == "LOC" && cb.events[2].text == "TAIL_STR",
+                    "mixed in-table and appended string mismatch");
+        }
+
+        const auto reject=[](std::vector<Word> words, const std::string& reason){
+            Callback cb; nnn::CExecScript vm(cb);
+            status_is(vm.LoadBytes(default_encrypt(words)), ErrorCode::InvalidFormat, reason);
+            require(!vm.IsLoaded() && cb.events.empty(), "bad appended load committed state");
+        };
+        // Unreferenced extra word after final appended string must be rejected.
+        auto extra_tail = make_appended(false, "MSG", "STR");
+        extra_tail.push_back(0x41414141U);
+        reject(extra_tail, "unreferenced word after appended text pool");
+        // Unterminated appended string must be rejected.
+        auto unterminated = make_appended(false, "MSG", "ABCD");
+        unterminated.back() = 0x45454545U;
+        reject(unterminated, "unterminated appended text pool");
+        // Unreferenced trailing garbage (no pointer targets tail) must be rejected.
+        auto junk_tail = fixture_words("minimal_end");
+        junk_tail.push_back(0xdeadbeefU);
+        reject(junk_tail, "unreferenced trailing garbage after DATA tables");
+        // GOTO targeting a word inside a valid appended text pool must be rejected.
+        std::vector<Word> gw(32, 0);
+        gw[0]=32; gw[1]=data; gw[2]=0x55550001U;
+        gw[12]=0x48545053U; gw[13]=0x45444145U; gw[14]=0x20203052U; gw[15]=0x00202020U;
+        gw.insert(gw.end(), {4,control,goto_code,0, 3,control,end_code});
+        const auto add_tbl=[&](Word kind, Word field, const std::vector<Word>& payload) {
+            gw[field]=static_cast<Word>(gw.size()+4U);
+            gw.insert(gw.end(),{4U+static_cast<Word>(payload.size()),data,0x55550002U,kind});
+            gw.insert(gw.end(),payload.begin(),payload.end());
+        };
+        gw[4]=1; const Word gw_msg_tbl=static_cast<Word>(gw.size()+4U);
+        add_tbl(0x44440002U,5,{0});
+        gw[6]=0; add_tbl(0x44440001U,7,{});
+        add_tbl(0x44440004U,18,{});
+        for (const auto& t:std::vector<std::pair<Word,Word>>{{20,0x44440005U},{21,0x44440006U},{22,0x44440007U},{23,0x44440008U}})
+            add_tbl(t.second,t.first,{});
+        const Word gw_tail = static_cast<Word>(gw.size());
+        gw.push_back(0x00414141U);
+        gw[gw_msg_tbl] = gw_tail;
+        gw[35] = gw_tail; // GOTO into appended text pool
+        reject(gw, "GOTO into appended text pool");
+    });
+
     suite.test("GOTO self-loop exhausts one internal execution budget",[] {
         const auto words=minimal_with_code({4,control,goto_code,32,3,control,end_code});
         Callback callback; nnn::CExecScript vm(callback);

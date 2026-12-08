@@ -933,8 +933,10 @@ function closeOverlay() {
     return;
   }
   if (renderer.screen === "GALLERY" && renderer.playingBgm >= 0) {
+    const prevTrack = renderer.playingBgm;
     renderer.playingBgm = -1;
     wasm._nnn_stop_gallery_music(handle);
+    wasm._nnn_set_listen_bgm_param(handle, 0, prevTrack);
   }
   if (
     renderer.screen === "SAVE" ||
@@ -1111,19 +1113,22 @@ const rendererCallbacks = {
     }
   },
 
-  onPlayBgm(name) {
+  onPlayBgm(name, index = 0) {
     if (!handle || !name) return;
     const bytes = latin1ToBytes(name);
     const ptr = allocBytes(bytes);
     try {
       wasm._nnn_play_gallery_music(handle, ptr, bytes.length, 0, 100);
+      wasm._nnn_set_listen_bgm_param(handle, 1, index > 0 ? index : 0);
     } finally {
       wasm._free(ptr);
     }
   },
 
-  onStopBgm() {
-    if (handle) wasm._nnn_stop_gallery_music(handle);
+  onStopBgm(index = 0) {
+    if (!handle) return;
+    wasm._nnn_stop_gallery_music(handle);
+    wasm._nnn_set_listen_bgm_param(handle, 0, index > 0 ? index : 0);
   },
 
   onModalAction(request, action, value) {

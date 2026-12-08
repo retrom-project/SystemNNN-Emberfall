@@ -214,6 +214,8 @@ public:
     void set_ui_saved_screen(render::Surface frame,bool background=true);
     void set_ui_variable(const std::string& name,nnn::Value value);
     void set_ui_place_preview(unsigned place);
+    // CGameCallBack::SetListenBGMParam(mode, number): mode 0=stop, 1=play, 2=pause; number is 1-based.
+    void set_listen_bgm_param(int mode,int number);
     nnn::Value named_variable(const std::string& name,bool prefer_story=false,nnn::Value fallback=0) const;
     // The title's InitNewGame(setVar,setData): call on a new story before its first frame.
     bool set_story_variable(const std::string& name,nnn::Value value);

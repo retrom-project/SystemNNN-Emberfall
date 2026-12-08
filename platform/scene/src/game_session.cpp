@@ -800,6 +800,7 @@ struct GameSession::Impl final : nnn::CScriptCallBack {
     bool initial_calendar=true;
     unsigned direct3d_id=variable_count,pixel_shader_id=variable_count,vertex_shader_id=variable_count;
     unsigned cg_percent_id=variable_count,scene_percent_id=variable_count;
+    unsigned listen_bgm_mode_id=variable_count,listen_bgm_number_id=variable_count;
     std::array<unsigned,8> clock_ids{};
     std::vector<std::array<int,3>> holidays;
     std::function<ScriptClockSample()> clock_source;
@@ -1008,6 +1009,7 @@ struct GameSession::Impl final : nnn::CScriptCallBack {
         for (std::size_t i=0;i<clock_fields.size();++i) bind(clock_fields[i],clock_ids[i]);
         bind("direct3d",direct3d_id); bind("pixelshader",pixel_shader_id); bind("vertexshader",vertex_shader_id);
         bind("cgpercent",cg_percent_id); bind("scenepercent",scene_percent_id);
+        bind("listenbgmmode",listen_bgm_mode_id); bind("listenbgmnumber",listen_bgm_number_id);
         if (holiday_id!=variable_count && config_int(init,"useSaijistu",0)!=0) {
             try {
                 const auto entries=pc_list(nnn::game_config::read(root,"nya","saijitsu.xtx"));
@@ -6177,6 +6179,10 @@ void GameSession::set_ui_place_preview(unsigned place) {
         const auto& tag=(*tags)[i];
         if (!tag.empty()) data_->renderer->bind(i,data_->texture(tag+std::to_string(place)),true);
     }
+}
+void GameSession::set_listen_bgm_param(int mode,int number) {
+    if (data_->listen_bgm_mode_id<variable_count) data_->SetVarData(data_->listen_bgm_mode_id,mode);
+    if (data_->listen_bgm_number_id<variable_count) data_->SetVarData(data_->listen_bgm_number_id,number);
 }
 nnn::Value GameSession::named_variable(const std::string& name,bool prefer_story,nnn::Value fallback) const {
     const auto i=data_->ids.find(fold_cp932(name));

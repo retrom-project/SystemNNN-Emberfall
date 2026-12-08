@@ -5113,5 +5113,54 @@ int main(){
                 std::string(edition)+": PC .sav MINICG export failed");
         }
     });
+    suite.test("listenbgmmode and listenbgmnumber bind to GameSession and drive ListenBGM backscripts",[]{
+        // Synthetic ListenBGM backscript:
+        //   if (mode == 8 && listenbgmmode == 1) { if (listenbgmnumber == 23) load green; else load red; }
+        //   elsif (listenbgmmode == 2) clear_all;
+        //   else load red;
+        // var.fxf indices: 0=mode, 1=listenbgmmode, 2=listenbgmnumber.
+        Model bg;
+        bg.code.add({12,control,0x55560002U,0xa0000000U,7,
+            0x80000000U,0x90000008U,0xa500003dU,
+            0x80000001U,0x90000001U,0xa500003dU,0xa3000026U});
+        bg.code.add({4,control,0xa000007bU,31});
+        bg.code.add({8,control,0x55560002U,0xa0000000U,3,0x80000002U,0x90000017U,0xa500003dU});
+        bg.code.image(0,2); // green
+        bg.code.add({3,control,0x55560004U});
+        bg.code.image(0,1); // red
+        bg.code.add({3,control,0x55560013U});
+        bg.code.add({3,control,0xa000007dU});
+        bg.code.add({8,control,0x55560003U,0xa0000000U,3,0x80000001U,0x90000002U,0xa500003dU});
+        bg.code.number(clear_all,{}); // black
+        bg.code.add({3,control,0x55560004U});
+        bg.code.image(0,1); // red
+        bg.code.add({3,control,0x55560013U});
+        bg.code.number(effect,{0,0});
+        bg.code.present(1);
+        bg.code.end();
+
+        TempGame temp(single(1));
+        temp.write("spt/backspt.spt",script(bg));
+        temp.write("dwq/red.dwq",asset("tiny_red"));
+        temp.write("dwq/green.dwq",asset("tiny_green"));
+        const std::string var_names="mode,listenbgmmode,listenbgmnumber,\r\n";
+        Bytes var_fxf(var_names.begin(),var_names.end());
+        for(auto& b:var_fxf) b^=0xffU;
+        temp.write("spt/var.fxf",var_fxf);
+        auto opts=test_options();opts.width=1;opts.height=1;
+        scene::GameSession game(temp.root,opts);
+        const auto check_rgb=[&](int mode,int number,const Bytes& expected,const char* label){
+            game.set_listen_bgm_param(mode,number);
+            require(game.named_variable("listenbgmmode")==mode && game.named_variable("listenbgmnumber")==number,
+                std::string(label)+": named_variable mismatch");
+            game.start_ui_background("backspt",static_cast<int>(nnn::RuntimeMode::ListenBgm),true);
+            game.step_ui_background({},false);
+            require(game.surface().rgb==expected,std::string(label)+": rendered pixel mismatch");
+        };
+        check_rgb(0,1,Bytes{255,0,0},"stopped");
+        check_rgb(1,23,Bytes{0,255,0},"playing track 23");
+        check_rgb(1,5,Bytes{255,0,0},"playing other track");
+        check_rgb(2,23,Bytes{0,0,0},"paused track 23");
+    });
     std::cout<<"SCENE RESULT "<<suite.passed<<" passed, "<<suite.failed<<" failed\n";return suite.failed==0?0:1;
 }
