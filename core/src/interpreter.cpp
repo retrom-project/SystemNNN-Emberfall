@@ -192,12 +192,17 @@ std::unique_ptr<ScriptSelection> selection(const Program& p, const Record& r, st
         } else out->options.push_back(std::move(message));
         args.push_back(value_from_word(index));
     }
-    if (r.length>total+5) {
+    // After 4 header words, `total` string indices, `select_id`, and trailing `prompts`:
+    //   total+6:  [select_id, prompts]
+    //   total+8:  [select_id, auto_select, time_limit, prompts]
+    //   total+9:  [select_id, special, auto_select, time_limit, prompts]
+    //   total+10: [select_id, serial, special, auto_select, time_limit, prompts]
+    if (r.length>=total+8) {
         out->time_limit=value_from_word(w[end-2]);
         out->auto_select=value_from_word(w[end-3]);
     }
-    if (r.length>total+6) out->special=value_from_word(w[end-4]);
-    if (r.length>total+7) out->serial=value_from_word(w[end-5]);
+    if (r.length>=total+9) out->special=value_from_word(w[end-4]);
+    if (r.length>=total+10) out->serial=value_from_word(w[end-5]);
     args.insert(args.end(),{out->time_limit,out->auto_select,out->special,out->serial});
     return out;
 }

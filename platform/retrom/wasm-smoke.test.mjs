@@ -34,9 +34,14 @@ test("WASM core loads synthetic fixture through ContentIoVfs, steps dialogue, ex
     "",
   ].join("\n");
   const gameXtx = "screenSizeX 640\nscreenSizeY 480\n";
+  const varFxf = Uint8Array.from(
+    new TextEncoder().encode("mode,listenbgmmode,listenbgmnumber,\r\n"),
+    b => b ^ 0xff,
+  );
 
   const memFiles = [
     {path: "spt/sys.spt", bytes: new Uint8Array(sysSpt)},
+    {path: "spt/var.fxf", bytes: varFxf},
     {path: "init/emberfall-system.cfg", bytes: new TextEncoder().encode(cfgText)},
     {path: "init/game.xtx", bytes: new TextEncoder().encode(gameXtx)},
   ];
@@ -62,6 +67,26 @@ test("WASM core loads synthetic fixture through ContentIoVfs, steps dialogue, ex
   assert.ok(h1 > 0, `nnn_open failed: ${wasm.UTF8ToString(wasm._nnn_last_error())}`);
   const tok = wasm._nnn_retain_context(h1);
   assert.ok(tok > 0);
+
+  // Verify ListenBGM system variable binding (CGameCallBack::SetListenBGMParam)
+  const readVar = name => {
+    const b = new TextEncoder().encode(name);
+    const p = wasm._malloc(b.length);
+    wasm.HEAPU8.set(b, p);
+    try {
+      return wasm._nnn_menu_variable(h1, p, b.length);
+    } finally {
+      wasm._free(p);
+    }
+  };
+  wasm._nnn_set_listen_bgm_param(h1, 1, 23);
+  assert.equal(readVar("listenbgmmode"), 1);
+  assert.equal(readVar("listenbgmnumber"), 23);
+  wasm._nnn_set_listen_bgm_param(h1, 2, 23);
+  assert.equal(readVar("listenbgmmode"), 2);
+  wasm._nnn_set_listen_bgm_param(h1, 0, 23);
+  assert.equal(readVar("listenbgmmode"), 0);
+  assert.equal(readVar("listenbgmnumber"), 23);
 
   // Step script and verify session runs cleanly
   assert.equal(wasm._nnn_tick(h1, 20, -1, -1, 0, 0, 0, metaPtr), 1);

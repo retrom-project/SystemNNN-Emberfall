@@ -1197,6 +1197,10 @@ EMSCRIPTEN_KEEPALIVE void nnn_pause_gallery_music(std::uintptr_t handle, int pau
     try { as_player(handle).game->audio().pause_music_preview(paused != 0); } catch (...) {}
 }
 
+EMSCRIPTEN_KEEPALIVE void nnn_set_listen_bgm_param(std::uintptr_t handle, int mode, int number) {
+    try { as_player(handle).game->set_listen_bgm_param(mode, number); } catch (...) {}
+}
+
 EMSCRIPTEN_KEEPALIVE void nnn_gallery_music_volume(std::uintptr_t handle, int volume) {
     try { as_player(handle).game->audio().set_music_preview_volume(volume); } catch (...) {}
 }

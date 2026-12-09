@@ -255,23 +255,59 @@ namespace detail {
 namespace {
 struct Range { WordIndex first = 0; WordIndex end = 0; };
 
-Status read_text_table(const std::vector<Word>& words, Range range, Word count, TextTable& output) {
+Status read_text_table(const std::vector<Word>& words, Range range, Word count, TextTable& output,
+                       Range tail = {}, std::size_t* tail_max_end = nullptr) {
     if (count > range.end - range.first) return failure(ErrorCode::InvalidFormat, "Text pointer table exceeds record", range.first);
     const WordIndex payload = range.first + count;
-    output.bytes.reserve(static_cast<std::size_t>(range.end - payload) * 4);
+    const bool has_tail = tail.first < tail.end;
+    bool uses_tail = false;
+    if (has_tail) {
+        for (Word i = 0; i < count; ++i) {
+            const WordIndex at = words[range.first + i];
+            if (at >= tail.first && at < tail.end) { uses_tail = true; break; }
+        }
+    }
+    const std::size_t local_bytes = static_cast<std::size_t>(range.end - payload) * 4U;
+    const std::size_t tail_bytes = uses_tail ? static_cast<std::size_t>(tail.end - tail.first) * 4U : 0U;
+    output.bytes.reserve(local_bytes + tail_bytes);
     for (WordIndex i = payload; i < range.end; ++i) {
         for (unsigned shift = 0; shift < 32; shift += 8) output.bytes.push_back(static_cast<char>((words[i] >> shift) & 255U));
     }
     // One backward scan validates even shared strings without repeatedly scanning long suffixes.
-    std::size_t terminated = output.bytes.size();
-    while (terminated && output.bytes[terminated - 1] != 0) --terminated;
+    std::size_t local_terminated = local_bytes;
+    while (local_terminated && output.bytes[local_terminated - 1] != 0) --local_terminated;
+    std::size_t tail_terminated = local_bytes;
+    if (uses_tail) {
+        for (WordIndex i = tail.first; i < tail.end; ++i) {
+            for (unsigned shift = 0; shift < 32; shift += 8) output.bytes.push_back(static_cast<char>((words[i] >> shift) & 255U));
+        }
+        tail_terminated = output.bytes.size();
+        while (tail_terminated > local_bytes && output.bytes[tail_terminated - 1] != 0) --tail_terminated;
+    }
     output.offsets.reserve(count);
+    bool any_tail = false;
+    std::size_t max_tail_rel = 0;
     for (Word i = 0; i < count; ++i) {
         const WordIndex at = words[range.first + i];
-        if (at < payload || at >= range.end) return failure(ErrorCode::InvalidFormat, "Text pointer outside table", range.first + i);
-        const auto offset = static_cast<std::size_t>(at - payload) * 4;
-        if (offset >= terminated) return failure(ErrorCode::InvalidFormat, "Unterminated text in table", at);
-        output.offsets.push_back(offset);
+        if (at >= payload && at < range.end) {
+            const auto offset = static_cast<std::size_t>(at - payload) * 4U;
+            if (offset >= local_terminated) return failure(ErrorCode::InvalidFormat, "Unterminated text in table", at);
+            output.offsets.push_back(offset);
+        } else if (uses_tail && at >= tail.first && at < tail.end) {
+            const auto rel = static_cast<std::size_t>(at - tail.first) * 4U;
+            const auto offset = local_bytes + rel;
+            if (offset >= tail_terminated) return failure(ErrorCode::InvalidFormat, "Unterminated text in appended pool", at);
+            output.offsets.push_back(offset);
+            if (!any_tail || rel > max_tail_rel) { any_tail = true; max_tail_rel = rel; }
+        } else {
+            return failure(ErrorCode::InvalidFormat, "Text pointer outside table", range.first + i);
+        }
+    }
+    if (any_tail && tail_max_end) {
+        const auto terminator = std::find(output.bytes.begin() + static_cast<std::ptrdiff_t>(local_bytes + max_tail_rel),
+                                          output.bytes.end(), 0);
+        const auto end_rel = static_cast<std::size_t>(terminator - output.bytes.begin()) + 1U - local_bytes;
+        if (end_rel > *tail_max_end) *tail_max_end = end_rel;
     }
     return {};
 }
@@ -398,12 +434,57 @@ Status validate_program(Program& p) {
     const bool header_text_layout = message_record != no_word && string_record != no_word &&
         constant_record != no_word && message_record+4 <= string_record && string_record+4 <= constant_record;
     if (!header_text_layout) relocated_empty_constants = false;
+    constexpr std::array<Word,7> kinds{0x44440002U,0x44440001U,0x44440004U,0x44440005U,0x44440006U,0x44440007U,0x44440008U};
+    constexpr std::array<WordIndex,7> fields{5,7,18,20,21,22,23};
+    // Classic 16-word scripts have no INT32 table; some 20-word scripts leave its pointer at zero.
+    const std::size_t legacy_table_count=(!has_extended_header || w[18]==0) ? 2U : 3U;
+    const auto table_count=has_adjustments ? fields.size() : legacy_table_count;
+    // Translation tools can also append relocated text after the final DATA
+    // table while rewriting message/string table pointers to target that tail.
+    // Accept a trailing text pool only when every declared base table is intact
+    // before it and at least one message or string pointer targets the tail.
+    Range appended_text{};
+    {
+        bool all_base_tables = true;
+        WordIndex max_table_end = 0;
+        std::array<Range,2> text_spans{};
+        for (std::size_t i = 0; i < table_count; ++i) {
+            const WordIndex address = i == 2 && relocated_empty_constants ? constant_record+4 : w[fields[i]];
+            if (address < 4) { all_base_tables = false; break; }
+            const WordIndex tpc = address - 4;
+            const bool ok = raw_table(tpc, kinds[i]) ||
+                (i == 1 && !has_adjustments && w[7] != w[5] && raw_table(tpc, 0x44440002U));
+            if (!ok) { all_base_tables = false; break; }
+            Word tlen = w[tpc];
+            if (header_text_layout && tpc == message_record) tlen = string_record - message_record;
+            else if (header_text_layout && tpc == string_record) tlen = constant_record - string_record;
+            if (tlen < 4 || tlen > w.size() - tpc) { all_base_tables = false; break; }
+            const WordIndex tend = tpc + tlen;
+            if (tend > max_table_end) max_table_end = tend;
+            if (i < 2) text_spans[i] = {tpc + 4, tend};
+        }
+        if (all_base_tables && max_table_end > 0 && max_table_end < w.size()) {
+            const auto has_tail_ptr = [&](Range span, Word count) {
+                if (count > span.end - span.first) return false;
+                for (Word i = 0; i < count; ++i) {
+                    const WordIndex at = w[span.first + i];
+                    if (at >= max_table_end && at < w.size()) return true;
+                }
+                return false;
+            };
+            if (has_tail_ptr(text_spans[0], w[4]) || has_tail_ptr(text_spans[1], w[6])) {
+                appended_text = {max_table_end, static_cast<WordIndex>(w.size())};
+            }
+        }
+    }
+    const WordIndex record_limit = appended_text.first < appended_text.end
+        ? appended_text.first : static_cast<WordIndex>(w.size());
     p.record_index.assign(w.size(), no_word);
-    for (WordIndex pc = 0; pc < w.size();) {
+    for (WordIndex pc = 0; pc < record_limit;) {
         Word len = w[pc];
         if (header_text_layout && pc == message_record) len = string_record-message_record;
         else if (header_text_layout && pc == string_record) len = constant_record-string_record;
-        if (len < 3 || len > w.size() - pc) return failure(ErrorCode::InvalidFormat, "Record length exceeds script", pc);
+        if (len < 3 || len > record_limit - pc) return failure(ErrorCode::InvalidFormat, "Record length exceeds script", pc);
         p.record_index[pc] = static_cast<WordIndex>(p.records.size());
         p.records.push_back({pc,len,w[pc+1],w[pc+2]});
         pc += len;
@@ -415,22 +496,23 @@ Status validate_program(Program& p) {
         out = {pc+4,pc+r.length};
         return true;
     };
-    constexpr std::array<Word,7> kinds{0x44440002U,0x44440001U,0x44440004U,0x44440005U,0x44440006U,0x44440007U,0x44440008U};
-    constexpr std::array<WordIndex,7> fields{5,7,18,20,21,22,23};
     std::array<Range,7> tables{};
-    // Classic 16-word scripts have no INT32 table; some 20-word scripts leave its pointer at zero.
-    const std::size_t legacy_table_count=(!has_extended_header || w[18]==0) ? 2U : 3U;
-    const auto table_count=has_adjustments ? tables.size() : legacy_table_count;
     for (std::size_t i=0; i<table_count; ++i) {
         const WordIndex address = i == 2 && relocated_empty_constants ? constant_record+4 : w[fields[i]];
         const bool ok = address >= 4 && (table(address-4,kinds[i],tables[i]) ||
             (i == 1 && !has_adjustments && w[7] != w[5] && table(address-4,0x44440002U,tables[i])));
         if (!ok) return failure(ErrorCode::InvalidFormat,"Invalid base table pointer",fields[i]);
     }
-    auto status = read_text_table(w,tables[0],w[4],p.messages);
+    std::size_t appended_max_end = 0;
+    auto status = read_text_table(w,tables[0],w[4],p.messages,appended_text,&appended_max_end);
     if (!status) return status;
-    status = read_text_table(w,tables[1],w[6],p.strings);
+    status = read_text_table(w,tables[1],w[6],p.strings,appended_text,&appended_max_end);
     if (!status) return status;
+    if (appended_text.first < appended_text.end) {
+        const std::size_t tail_bytes = static_cast<std::size_t>(appended_text.end - appended_text.first) * sizeof(Word);
+        if (appended_max_end == 0 || tail_bytes - appended_max_end >= sizeof(Word))
+            return failure(ErrorCode::InvalidFormat,"Unreferenced data after appended text pool",appended_text.first);
+    }
     if (relocated_empty_constants) {
         // Establish that the inferred empty pool immediately follows actual
         // string data, rather than treating an unreferenced tail as strings.
@@ -520,7 +602,7 @@ Status validate_program(Program& p) {
             if (required && r.length!=required) return failure(ErrorCode::InvalidFormat,"Invalid control record length",pc);
             if (r.code==control_open) {
                 const auto span=w[pc+3];
-                if (span<4 || span>w.size()-pc || blocks.size()>=max_block_depth)
+                if (span<4 || span>record_limit-pc || blocks.size()>=max_block_depth)
                     return failure(ErrorCode::InvalidFormat,"Invalid block span or depth",pc);
                 blocks.emplace_back(pc,span);
             } else if (r.code==control_close) {
@@ -538,9 +620,9 @@ Status validate_program(Program& p) {
                 if (r.code==control_if || r.code==control_elsif) {
                     const auto& body=p.records[i+1];
                     const auto span=body.identify==identify_control && body.code==control_open && body.length==4 ? w[body.pc+3] : body.length;
-                    if (span>w.size()-body.pc) return failure(ErrorCode::InvalidFormat,"Invalid branch body",body.pc);
+                    if (span>record_limit-body.pc) return failure(ErrorCode::InvalidFormat,"Invalid branch body",body.pc);
                     const auto after=body.pc+span;
-                    if (after<w.size() && p.record_index[after]!=no_word) branch_ends[p.record_index[after]]=true;
+                    if (after<record_limit && p.record_index[after]!=no_word) branch_ends[p.record_index[after]]=true;
                 }
             }
             if (has_adjustments && has_labels && (r.code==control_sub || r.code==control_goto)) {
@@ -621,9 +703,9 @@ Status validate_program(Program& p) {
         const bool braced=body.identify==identify_control && body.code==control_open;
         if (braced && body.length<4) continue;
         const Word span=braced ? w[body.pc+3] : body.length;
-        if (span<body.length || span>w.size()-body.pc) continue;
+        if (span<body.length || span>record_limit-body.pc) continue;
         const WordIndex end=body.pc+span;
-        const auto next=end==w.size() ? p.records.size() : static_cast<std::size_t>(p.record_index[end]);
+        const auto next=end==record_limit ? p.records.size() : static_cast<std::size_t>(p.record_index[end]);
         if (next<=i+1 || next>p.records.size()) continue;
         const auto back_jump=[&](const Record& x) {
             return x.identify==identify_control && x.code==control_goto && x.length>=4 && w[x.pc+3]==pc;

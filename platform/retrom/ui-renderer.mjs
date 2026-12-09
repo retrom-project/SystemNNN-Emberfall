@@ -1397,7 +1397,7 @@ export class SystemNnnRenderer {
           enabled: true,
           onClick: () => {
             this.playingBgm = tr.index;
-            this.cb.onPlayBgm(tr.name);
+            this.cb.onPlayBgm(tr.name, tr.index);
           },
         };
         this.buttons.push(btn);
@@ -1412,8 +1412,9 @@ export class SystemNnnRenderer {
         label: "停止播放",
         enabled: this.playingBgm >= 0,
         onClick: () => {
+          const prevTrack = this.playingBgm;
           this.playingBgm = -1;
-          this.cb.onStopBgm();
+          this.cb.onStopBgm(prevTrack);
         },
       };
       this.buttons.push(stopBtn);
@@ -1429,8 +1430,9 @@ export class SystemNnnRenderer {
 
     this.addBackButton(ctx, this.assets.omake, elapsed, () => {
       if (this.playingBgm >= 0) {
+        const prevTrack = this.playingBgm;
         this.playingBgm = -1;
-        this.cb.onStopBgm();
+        this.cb.onStopBgm(prevTrack);
       }
       this.cb.onCloseOverlay();
     });

@@ -325,6 +325,52 @@ int main(){
     suite.test("unreachable malformed numeric record still rejected",[]{Model m;m.code.end();m.code.numeric(effect_code,{1});m.code.end();reject(program_words(m));});
     suite.test("unreachable unknown opcode loads without dispatch",[]{Model m;m.code.end();m.code.numeric(0x3333ffffU,{});m.code.end();Callback cb;nnn::CExecScript vm(cb);cb.vm=&vm;load(vm,m);require(exec(vm,end_code).pc==32&&cb.skipped.empty(),"unreachable opcode dispatched");});
 
+    suite.test("SELECT trailing fields do not overread older generation records",[]{
+        constexpr Word select_code=0x22220006U;
+        struct SelectCase {
+            const char* name;
+            std::vector<Word> record;
+            std::vector<std::string> options, messages;
+            Value time_limit, auto_select, special, serial;
+        };
+        // Strings: 0="S", 1="OptA", 2="OptB", 3="!Prompt0"
+        const std::vector<SelectCase> cases{
+            {"gen0 total+5 legacy",
+             {7,system_command,select_code,2,1,2,17},
+             {"OptA","OptB"},{},0,0,0,0},
+            {"gen1 total+6 without prompts",
+             {8,system_command,select_code,2,1,2,17,0},
+             {"OptA","OptB"},{},0,0,0,0},
+            {"gen1 total+6 with prompt",
+             {9,system_command,select_code,2,3,1,2,17,1},
+             {"OptA","OptB"},{"Prompt0"},0,0,0,0},
+            {"gen2 total+8 timed without special/serial",
+             {10,system_command,select_code,2,1,2,17,2,150,0},
+             {"OptA","OptB"},{},150,2,0,0},
+            {"gen3 total+9 with special without serial",
+             {11,system_command,select_code,2,1,2,17,5,2,150,0},
+             {"OptA","OptB"},{},150,2,5,0},
+            {"gen4 total+10 with serial",
+             {12,system_command,select_code,2,1,2,17,9,5,2,150,0},
+             {"OptA","OptB"},{},150,2,5,9},
+        };
+        for(const auto& tc:cases){
+            Model m;m.strings={"S","OptA","OptB","!Prompt0"};
+            m.code.words.insert(m.code.words.end(),tc.record.begin(),tc.record.end());
+            m.code.end();
+            NumericCallback cb;nnn::CExecScript vm(cb);cb.vm=&vm;
+            load(vm,m,tc.name);
+            exec(vm,select_code);
+            const auto* pending=vm.PendingSelection();
+            require(pending!=nullptr,std::string(tc.name)+": missing PendingSelection");
+            require(pending->options==tc.options && pending->messages==tc.messages,
+                    std::string(tc.name)+": option/message list mismatch");
+            require(pending->time_limit==tc.time_limit && pending->auto_select==tc.auto_select &&
+                    pending->special==tc.special && pending->serial==tc.serial,
+                    std::string(tc.name)+": trailing field mismatch or overread");
+        }
+    });
+
     for(const auto& item:dw009_fixture::cases())suite.test(std::string("fixed original event trace: ")+item.name,[&]{
         std::ifstream input(std::filesystem::path(NNN_EVENT_FIXTURE_DIR)/item.filename,std::ios::binary);require(static_cast<bool>(input),"missing event fixture");
         const std::vector<Byte> bytes{std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};NumericCallback cb;nnn::CExecScript vm(cb);cb.vm=&vm;status_is(vm.LoadBytes(bytes,item.name),ErrorCode::Ok,"fixed event load");
