@@ -14,6 +14,14 @@ import {
 import {formatPcSaveTime, SaveStore} from "./save-store.mjs";
 import {buildSaveLayout, clamp, GameUiAssets, parseDialogueMarkup} from "./ui-assets.mjs";
 import {SystemNnnRenderer} from "./ui-renderer.mjs";
+import {SystemNnnTextHook} from "./text-hook.mjs";
+import {
+  discoverBundledFontEntries,
+  GAME_FONT_FAMILY,
+  HOST_FONT_FAMILY,
+  probeSfntFont,
+  resolveFontStack,
+} from "./font-probe.mjs";
 
 const WAIT_RUNNING = 0;
 const WAIT_DRAW = 1;
@@ -49,6 +57,7 @@ let wasm = null;
 let vfs = null;
 let store = null;
 let decoder = null;
+let textHook = null;
 let assets = null;
 let renderer = null;
 let canvas = null;
@@ -277,6 +286,9 @@ function inspectSaveBytes(bytes) {
     if (info.summaryB64) {
       try {
         summary = decoder.decode(base64ToBytes(info.summaryB64)).trim();
+        if (textHook?.hasTextRules && summary) {
+          summary = textHook.resolveText(summary, {singleByte: assets?.dialogueStyle?.singleByte ?? false}) ?? summary;
+        }
       } catch {}
     }
     let thumbCanvas = null;
@@ -715,6 +727,12 @@ function decodeB64Text(b64) {
   return decoder.decode(base64ToBytes(b64));
 }
 
+function translateUiText(text) {
+  if (!textHook?.hasTextRules || !text) return text;
+  const singleByte = assets?.dialogueStyle?.singleByte ?? false;
+  return textHook.resolveText(text, {singleByte}) ?? text;
+}
+
 function refreshSurfaceAndFrame(meta, forceDetails = false) {
   uploadSurfaceFromHandle();
   if (onTitle) return;
@@ -733,8 +751,12 @@ function refreshSurfaceAndFrame(meta, forceDetails = false) {
   if (len <= 0) return;
   const raw = JSON.parse(readBufString());
 
+  const singleByte = assets.dialogueStyle.singleByte;
+  const scriptName = decodeB64Text(raw.scriptB64);
   const speakerText = decodeB64Text(raw.speakerB64);
   let bodyText = decodeB64Text(raw.bodyB64);
+  const displayText = decodeB64Text(raw.displayB64);
+  const appendPrefixText = decodeB64Text(raw.appendPrefixB64);
   let finalSpeaker = speakerText;
   if (!finalSpeaker && bodyText && raw.command === 0x22220001) {
     const split = assets.dialogueStyle.splitMessage(bodyText, true);
@@ -743,10 +765,26 @@ function refreshSurfaceAndFrame(meta, forceDetails = false) {
       bodyText = split.body;
     }
   }
-  const bodyMarkup = parseDialogueMarkup(bodyText, assets.dialogueStyle.singleByte, assets.dialogueStyle.rubyEnabled, false);
+  let rawSpeakerText = finalSpeaker;
+  if (textHook?.hasTextRules) {
+    const resolved = textHook.resolveDialogue({
+      script: scriptName || null,
+      tableIndex: raw.tableIndex ?? null,
+      messageId: raw.messageId ?? null,
+      speaker: finalSpeaker,
+      body: bodyText,
+      display: displayText,
+      appendPrefix: appendPrefixText,
+      singleByte,
+    });
+    finalSpeaker = resolved.speaker;
+    rawSpeakerText = resolved.rawSpeaker;
+    bodyText = resolved.body;
+  }
+  const bodyMarkup = parseDialogueMarkup(bodyText, singleByte, assets.dialogueStyle.rubyEnabled, false);
 
-  const choices = (raw.choices || []).map(decodeB64Text);
-  const choiceMessages = (raw.choiceMessages || []).map(decodeB64Text);
+  const choices = (raw.choices || []).map(c => translateUiText(decodeB64Text(c)));
+  const choiceMessages = (raw.choiceMessages || []).map(m => translateUiText(decodeB64Text(m)));
   const visuals = raw.visuals
     ? {
         portraitDepth: raw.visuals.portraitDepth,
@@ -769,9 +807,9 @@ function refreshSurfaceAndFrame(meta, forceDetails = false) {
         rows: (raw.modal.rows || []).map(r => ({
           id: r.id,
           flags: r.flags,
-          label: decodeB64Text(r.labelB64),
+          label: translateUiText(decodeB64Text(r.labelB64)),
           asset: decodeB64Text(r.assetB64),
-          detail: decodeB64Text(r.detailB64),
+          detail: translateUiText(decodeB64Text(r.detailB64)),
         })),
       }
     : null;
@@ -793,6 +831,7 @@ function refreshSurfaceAndFrame(meta, forceDetails = false) {
     alreadyRead: raw.alreadyRead,
     messageId: raw.messageId,
     speakerText: finalSpeaker,
+    rawSpeakerText,
     bodyText,
     bodyMarkup,
     choices,
@@ -894,13 +933,27 @@ function loadBacklogFromNative() {
   }
   try {
     const raw = JSON.parse(readBufString());
-    cachedBacklog = raw.map(row => ({
-      speaker: decodeB64Text(row.speakerB64),
-      body: decodeB64Text(row.bodyB64),
-      color: row.color ?? -1,
-      jumpId: row.jumpId || 0,
-      voices: (row.voices || []).map(v => base64ToBytes(v)),
-    }));
+    const singleByte = assets?.dialogueStyle?.singleByte ?? false;
+    cachedBacklog = raw.map(row => {
+      const rawSpeaker = decodeB64Text(row.speakerB64);
+      const rawBody = decodeB64Text(row.bodyB64);
+      const resolved = textHook?.hasTextRules
+        ? textHook.resolveDialogue({
+            speaker: rawSpeaker,
+            body: rawBody,
+            display: rawSpeaker ? `${rawSpeaker}\n${rawBody}` : rawBody,
+            singleByte,
+          })
+        : {speaker: rawSpeaker, rawSpeaker, body: rawBody};
+      return {
+        speaker: resolved.speaker,
+        rawSpeaker: resolved.rawSpeaker,
+        body: resolved.body,
+        color: row.color ?? -1,
+        jumpId: row.jumpId || 0,
+        voices: (row.voices || []).map(v => base64ToBytes(v)),
+      };
+    });
   } catch {
     cachedBacklog = [];
   }
@@ -1510,10 +1563,15 @@ async function start(message) {
   sampleRate = Math.max(8000, message.sampleRate || 48000);
   canvas = message.canvas;
 
-  // Register bundled CJK font inside the Worker so OffscreenCanvas 2D renders all glyphs crisply
+  textHook = message.textHook ? SystemNnnTextHook.parse(message.textHook) : null;
+
+  // Register bundled host CJK font inside the Worker with variable `wght` axis descriptors
+  // so regular text pins to wght=400.0 instead of Thin default (100.0) or faux-bold.
   if (message.font && typeof FontFace === "function" && self.fonts) {
     try {
-      const face = new FontFace("RetromSystemNNN", message.font);
+      const hostFontBytes = new Uint8Array(message.font);
+      const hostProbe = probeSfntFont(hostFontBytes);
+      const face = new FontFace(HOST_FONT_FAMILY, hostFontBytes, hostProbe.fontFaceDescriptors);
       await face.load();
       self.fonts.add(face);
     } catch {}
@@ -1554,7 +1612,33 @@ async function start(message) {
   assets = new GameUiAssets(vfs, decoder, decodeUiSprite, sharedArr);
   saveLayout = buildSaveLayout(assets.save, assets.game, assets.dataFile, true);
   loadLayout = buildSaveLayout(assets.load, assets.game, assets.dataFile, false);
-  renderer = new SystemNnnRenderer(canvas, assets, rendererCallbacks);
+
+  // Discover & probe any game-bundled TTF/OTF/TTC font against SC_COVERAGE_PROBE.
+  let hasGameFont = false;
+  let gameFontCoversSc = false;
+  if (typeof FontFace === "function" && self.fonts) {
+    const candidates = discoverBundledFontEntries(vfs, [assets.game, assets.printMessage]);
+    for (const entry of candidates) {
+      try {
+        const fontBytes = vfs.readEntryBytes(entry, 64 * 1024 * 1024);
+        if (!fontBytes || fontBytes.length === 0) continue;
+        const probe = probeSfntFont(fontBytes);
+        if (!probe.valid) continue;
+        const gameFace = new FontFace(GAME_FONT_FAMILY, fontBytes, probe.fontFaceDescriptors);
+        await gameFace.load();
+        self.fonts.add(gameFace);
+        hasGameFont = true;
+        gameFontCoversSc = probe.coversSc;
+        break;
+      } catch {}
+    }
+  }
+  const fontStack = resolveFontStack({
+    hasGameFont,
+    gameFontCoversSc,
+    fontPriority: Boolean(textHook?.fontPriority),
+  });
+  renderer = new SystemNnnRenderer(canvas, assets, rendererCallbacks, {fontFamily: fontStack.fontFamily});
 
   // Audio pull channel (zero malloc per quantum)
   if (message.audioPort) {

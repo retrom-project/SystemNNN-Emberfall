@@ -3,14 +3,21 @@
 import {attachInput} from "./input.mjs";
 import {openAudio} from "./audio.mjs";
 import {showInputDialog} from "./dialogs.mjs";
+import {normalizeTextHookBytes} from "./text-hook.mjs";
 
 export const abi = "systemnnn-host-v1";
+
+function normalizeTextHook(raw) {
+  const bytes = normalizeTextHookBytes(raw);
+  return bytes ? bytes.buffer : null;
+}
 
 export async function create(options) {
   const {canvas, files, readFile, onFailure, onExit} = options;
   if (!globalThis.crossOriginIsolated || typeof SharedArrayBuffer !== "function") {
     throw new Error("SYSTEMNNN_ISOLATION_REQUIRED");
   }
+  const textHook = normalizeTextHook(options.textHook);
   const shared = new SharedArrayBuffer(16 + 4 * 1024 * 1024);
   const state = new Int32Array(shared, 0, 4);
   const data = new Uint8Array(shared, 16);
@@ -112,7 +119,13 @@ export async function create(options) {
           if (message.error) call?.reject(new Error(message.error));
           else call?.resolve(message.value);
         } else if (message.type === "failure") {
-          failure(new Error(message.error));
+          const error = new Error(message.error);
+          const startCall = pending.get(0);
+          if (startCall) {
+            pending.delete(0);
+            startCall.reject(error);
+          }
+          failure(error);
         } else if (message.type === "exit") {
           onExit?.();
         } else if (message.type === "inputDialog") {
@@ -133,6 +146,7 @@ export async function create(options) {
       () => audio.resume().catch(failure),
     );
     const offscreen = canvas.transferControlToOffscreen();
+    const transfer = [offscreen, font, ...(textHook ? [textHook] : []), audio.port];
     worker.postMessage(
       {
         type: "start",
@@ -143,11 +157,12 @@ export async function create(options) {
         identity: options.identity,
         restore: options.restore,
         textEncoding: options.textEncoding || "auto",
+        textHook,
         font,
         sampleRate: audio.sampleRate,
         audioPort: audio.port,
       },
-      [offscreen, font, audio.port],
+      transfer,
     );
 
     await ready;
