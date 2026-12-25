@@ -6,6 +6,7 @@ import {fileURLToPath} from "node:url";
 import {ContentIoVfs} from "./vfs.mjs";
 import {formatPcSaveTime} from "./save-store.mjs";
 import {base64ToBytes, GameTextDecoder} from "./text-decoder.mjs";
+import {encodeTextHookBinary, SystemNnnTextHook} from "./text-hook.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
@@ -97,7 +98,15 @@ test("WASM core loads synthetic fixture through ContentIoVfs, steps dialogue, ex
   assert.ok(detLen > 0);
   const det = JSON.parse(new TextDecoder().decode(wasm.HEAPU8.slice(wasm._nnn_buf_ptr(), wasm._nnn_buf_ptr() + detLen)));
   const dec = new GameTextDecoder(null, null, "auto");
-  assert.equal(typeof dec.decode(base64ToBytes(det.bodyB64)), "string");
+  const decodedBody = dec.decode(base64ToBytes(det.bodyB64));
+  assert.equal(typeof decodedBody, "string");
+  assert.equal(typeof det.tableIndex, "number");
+  if (decodedBody.length > 0) {
+    const hook = SystemNnnTextHook.parse(
+      encodeTextHookBinary({fontPriority: true, byText: {[decodedBody]: "【Retrom实测】鲷鱼烧·邋遢·骤"}}),
+    );
+    assert.equal(hook.resolveText(decodedBody), "【Retrom实测】鲷鱼烧·邋遢·骤");
+  }
 
   // Export PC save and verify nnn_inspect_pc_save_json timestamp layout + restore on a fresh handle
   const beforeSave = new Date();

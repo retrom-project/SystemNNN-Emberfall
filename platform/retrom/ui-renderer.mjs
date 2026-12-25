@@ -17,8 +17,7 @@ import {
   SpriteAnimation,
   windowBands,
 } from "./ui-assets.mjs";
-
-const FONT_FAMILY = '"RetromSystemNNN", "Noto Sans SC", "Noto Sans JP", sans-serif';
+import {DEFAULT_FONT_FAMILY, PINNED_REGULAR_WEIGHT} from "./font-probe.mjs";
 
 function drawRoundRect(ctx, x, y, w, h, r) {
   const rad = Math.min(r, w / 2, h / 2);
@@ -31,7 +30,7 @@ function drawRoundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawFallbackButton(ctx, btn, hovered, pressed, enabled) {
+function drawFallbackButton(ctx, btn, hovered, pressed, enabled, fontFamily = DEFAULT_FONT_FAMILY) {
   ctx.save();
   ctx.globalAlpha = enabled ? 1 : 0.45;
   drawRoundRect(ctx, btn.x, btn.y, btn.w, btn.h, 6);
@@ -49,14 +48,14 @@ function drawFallbackButton(ctx, btn, hovered, pressed, enabled) {
 
   ctx.fillStyle = enabled ? "#f3f6ff" : "#9aa4b8";
   const fontSize = clamp(Math.floor(Math.min(btn.h * 0.48, 22)), 12, 24);
-  ctx.font = `600 ${fontSize}px ${FONT_FAMILY}`;
+  ctx.font = `600 ${fontSize}px ${fontFamily}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(btn.label || "", btn.x + btn.w / 2, btn.y + btn.h / 2 + 1, Math.max(8, btn.w - 12));
   ctx.restore();
 }
 
-function drawGameButton(ctx, btn, hovered, pressed, enabled, elapsedTicks) {
+function drawGameButton(ctx, btn, hovered, pressed, enabled, elapsedTicks, fontFamily = DEFAULT_FONT_FAMILY) {
   const stateIdx = !enabled ? 3 : pressed ? 2 : hovered ? 1 : 0;
   if (btn.sprite && btn.spec) {
     const anim = btn.spec.states[stateIdx];
@@ -68,7 +67,7 @@ function drawGameButton(ctx, btn, hovered, pressed, enabled, elapsedTicks) {
       return;
     }
   }
-  drawFallbackButton(ctx, btn, hovered, pressed, enabled);
+  drawFallbackButton(ctx, btn, hovered, pressed, enabled, fontFamily);
 }
 
 function drawTextShadowed(ctx, text, x, y, fillStyle, shadowColor = "rgba(0,0,0,0.9)") {
@@ -101,11 +100,17 @@ function wrapLines(ctx, text, maxWidth) {
 }
 
 export class SystemNnnRenderer {
-  constructor(canvas, assets, callbacks) {
+  constructor(canvas, assets, callbacks, options = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d", {alpha: false});
     this.assets = assets;
     this.cb = callbacks;
+    this.fontFamily = options.fontFamily || DEFAULT_FONT_FAMILY;
+    this.bodyFontWeight = clamp(
+      assets?.game?.number?.("fontWeight", PINNED_REGULAR_WEIGHT) ?? PINNED_REGULAR_WEIGHT,
+      PINNED_REGULAR_WEIGHT,
+      700,
+    );
     this.width = assets.shared.screenWidth || 800;
     this.height = assets.shared.screenHeight || 600;
     this.canvas.width = this.width;
@@ -366,7 +371,7 @@ export class SystemNnnRenderer {
       };
       this.buttons.push(btn);
       const hovered = this.isHovered(btn);
-      drawGameButton(ctx, btn, hovered, hovered && this.pointerDown, btn.enabled, elapsed);
+      drawGameButton(ctx, btn, hovered, hovered && this.pointerDown, btn.enabled, elapsed, this.fontFamily);
     }
   }
 
@@ -415,7 +420,7 @@ export class SystemNnnRenderer {
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.fillStyle = "#fff";
-      ctx.font = `600 13px ${FONT_FAMILY}`;
+      ctx.font = `600 13px ${this.fontFamily}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(tag, 45, 24);
@@ -460,7 +465,7 @@ export class SystemNnnRenderer {
           ctx.fillRect(geom.windowX, geom.windowY, Math.max(120, geom.windowType), fontSize + geom.padY * 2 + 8);
           ctx.restore();
         }
-        ctx.font = `600 ${fontSize}px ${FONT_FAMILY}`;
+        ctx.font = `${this.bodyFontWeight} ${fontSize}px ${this.fontFamily}`;
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
         drawTextShadowed(ctx, revRows[i], rx, ry, style.bodyColor);
@@ -513,10 +518,12 @@ export class SystemNnnRenderer {
     const useReadColor = Boolean(frame.alreadyRead && state.changeReadColor);
     if (hasSpeaker) {
       const nl = style.nameLayouts[clamp(frame.fontType || 0, 0, style.nameLayouts.length - 1)];
-      const speakerColor = useReadColor ? style.readNameColor : style.speakerColor(frame.speakerText);
+      const speakerColor = useReadColor
+        ? style.readNameColor
+        : style.speakerColor(frame.rawSpeakerText || frame.speakerText);
       const spMarkup = parseDialogueMarkup(frame.speakerText, style.singleByte, false);
       ctx.save();
-      ctx.font = `700 ${nl.font}px ${FONT_FAMILY}`;
+      ctx.font = `700 ${nl.font}px ${this.fontFamily}`;
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
       let nx = nl.x;
@@ -539,7 +546,7 @@ export class SystemNnnRenderer {
       const lineStepY = Math.max(layout.font + 4, layout.nextY || layout.font + 6);
 
       ctx.save();
-      ctx.font = `600 ${layout.font}px ${FONT_FAMILY}`;
+      ctx.font = `${this.bodyFontWeight} ${layout.font}px ${this.fontFamily}`;
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
 
@@ -551,6 +558,7 @@ export class SystemNnnRenderer {
         const lineX = clamp(layout.x + visualRow * layout.nextX, 0, this.width - 32);
         const maxW = Math.max(80, maxRight - lineX);
         const subLines = ctx.measureText(lineStr).width > maxW ? wrapLines(ctx, lineStr, maxW) : [lineStr];
+        let subOffset = charOffset;
         for (const sub of subLines) {
           const ly = layout.y + visualRow * lineStepY;
           if (ly < this.height - 4) {
@@ -562,7 +570,7 @@ export class SystemNnnRenderer {
               for (let ci = 0; ci < sub.length;) {
                 const cp = sub.codePointAt(ci);
                 const ch = String.fromCodePoint(cp);
-                const absPos = charOffset + ci;
+                const absPos = subOffset + ci;
                 let col = bodyColor;
                 for (const run of markup.colors) {
                   if (absPos >= run.start && absPos < run.end) {
@@ -576,6 +584,7 @@ export class SystemNnnRenderer {
               }
             }
           }
+          subOffset += sub.length;
           visualRow += 1;
         }
         charOffset += lineStr.length + 1;
@@ -584,17 +593,17 @@ export class SystemNnnRenderer {
       // Draw ruby annotations if enabled
       if (style.rubyEnabled && markup.annotations.length > 0 && revealEnd > 0) {
         const rubyFont = clamp(Math.round((layout.font * style.rubyPercent) / 100), 8, 24);
-        ctx.font = `500 ${rubyFont}px ${FONT_FAMILY}`;
+        ctx.font = `500 ${rubyFont}px ${this.fontFamily}`;
         ctx.textAlign = "center";
         for (const ann of markup.annotations) {
           if (ann.start >= revealEnd) continue;
           const prefix = markup.text.slice(0, ann.start);
           const rowIdx = (prefix.match(/\n/g) || []).length;
           const rowStart = prefix.lastIndexOf("\n") + 1;
-          ctx.font = `600 ${layout.font}px ${FONT_FAMILY}`;
+          ctx.font = `${this.bodyFontWeight} ${layout.font}px ${this.fontFamily}`;
           const beforeW = ctx.measureText(markup.text.slice(rowStart, ann.start)).width;
           const baseW = ctx.measureText(markup.text.slice(ann.start, Math.min(ann.end, revealEnd))).width;
-          ctx.font = `500 ${rubyFont}px ${FONT_FAMILY}`;
+          ctx.font = `500 ${rubyFont}px ${this.fontFamily}`;
           const rx = layout.x + rowIdx * layout.nextX + beforeW + baseW / 2;
           const ry = layout.y + rowIdx * lineStepY - rubyFont + style.rubyOffsetY;
           drawTextShadowed(ctx, ann.label, rx, ry, style.rubyColor);
@@ -661,7 +670,7 @@ export class SystemNnnRenderer {
     // Optional prompt messages above choices
     const msgs = frame.choiceMessages || [];
     ctx.save();
-    ctx.font = `600 ${font}px ${FONT_FAMILY}`;
+    ctx.font = `${this.bodyFontWeight} ${font}px ${this.fontFamily}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     for (let i = 0; i < msgs.length; i += 1) {
@@ -722,7 +731,7 @@ export class SystemNnnRenderer {
       const visited = Boolean(state.changeSelectColor && i < 32 && (visitedMask & (1 << i)) !== 0);
       const parsed = parseDialogueMarkup(frame.choices[i], this.assets.dialogueStyle.singleByte, false);
       ctx.save();
-      ctx.font = `600 ${font}px ${FONT_FAMILY}`;
+      ctx.font = `${this.bodyFontWeight} ${font}px ${this.fontFamily}`;
       ctx.textBaseline = "middle";
       ctx.textAlign = center ? "center" : "left";
       const tx = center ? rx + cursorW / 2 : rx + Math.max(10, -dx);
@@ -792,7 +801,7 @@ export class SystemNnnRenderer {
       };
       this.buttons.push(btn);
       const hovered = this.isHovered(btn);
-      drawGameButton(ctx, btn, hovered, hovered && this.pointerDown, enabled, elapsed);
+      drawGameButton(ctx, btn, hovered, hovered && this.pointerDown, enabled, elapsed, this.fontFamily);
     }
   }
 
@@ -887,7 +896,7 @@ export class SystemNnnRenderer {
       };
       this.buttons.push(btn);
       const hovered = this.isHovered(btn);
-      drawGameButton(ctx, btn, hovered, hovered && this.pointerDown, enabled, elapsed);
+      drawGameButton(ctx, btn, hovered, hovered && this.pointerDown, enabled, elapsed, this.fontFamily);
     }
   }
 
@@ -920,7 +929,7 @@ export class SystemNnnRenderer {
     if (!bg) {
       ctx.save();
       ctx.fillStyle = "#eef2ff";
-      ctx.font = `700 22px ${FONT_FAMILY}`;
+      ctx.font = `700 22px ${this.fontFamily}`;
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
       ctx.fillText(`${saving ? "保存进度" : "读取存档"}  (${this.slotsPage + 1}/${layout.pages})`, 28, 22);
@@ -980,7 +989,7 @@ export class SystemNnnRenderer {
       ctx.fillStyle = "rgba(0, 0, 0, 0.62)";
       ctx.fillRect(sx + 1, sy + cardH - 24, cardW - 2, 23);
       ctx.fillStyle = entry?.exists ? "#ffffff" : "#8e9ab2";
-      ctx.font = `600 12px ${FONT_FAMILY}`;
+      ctx.font = `600 12px ${this.fontFamily}`;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       const badge = isQuick ? `Q${slotIndex + 1}` : `#${String(slotIndex + 1).padStart(2, "0")}`;
@@ -1016,8 +1025,8 @@ export class SystemNnnRenderer {
         },
       };
       this.buttons.push(prevBtn, nextBtn);
-      drawFallbackButton(ctx, prevBtn, this.isHovered(prevBtn), this.isHovered(prevBtn) && this.pointerDown, prevBtn.enabled);
-      drawFallbackButton(ctx, nextBtn, this.isHovered(nextBtn), this.isHovered(nextBtn) && this.pointerDown, nextBtn.enabled);
+      drawFallbackButton(ctx, prevBtn, this.isHovered(prevBtn), this.isHovered(prevBtn) && this.pointerDown, prevBtn.enabled, this.fontFamily);
+      drawFallbackButton(ctx, nextBtn, this.isHovered(nextBtn), this.isHovered(nextBtn) && this.pointerDown, nextBtn.enabled, this.fontFamily);
     }
 
     // Quick Save / Quick Load shortcut button right on Slots screen for easy access
@@ -1033,7 +1042,7 @@ export class SystemNnnRenderer {
         onClick: () => this.cb.onStoryAction(saving ? "QUICK_SAVE" : "QUICK_LOAD"),
       };
       this.buttons.push(qBtn);
-      drawFallbackButton(ctx, qBtn, this.isHovered(qBtn), this.isHovered(qBtn) && this.pointerDown, qBtn.enabled);
+      drawFallbackButton(ctx, qBtn, this.isHovered(qBtn), this.isHovered(qBtn) && this.pointerDown, qBtn.enabled, this.fontFamily);
     }
 
     this.addBackButton(ctx, cfg, elapsed, () => this.cb.onCloseOverlay());
@@ -1060,20 +1069,20 @@ export class SystemNnnRenderer {
 
     ctx.save();
     ctx.fillStyle = "#dce7ff";
-    ctx.font = `700 20px ${FONT_FAMILY}`;
+    ctx.font = `700 20px ${this.fontFamily}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillText("历史记录", 28, 18);
 
     // Flatten backlog entries into display rows
-    ctx.font = `500 ${font}px ${FONT_FAMILY}`;
+    ctx.font = `${this.bodyFontWeight} ${font}px ${this.fontFamily}`;
     const maxW = Math.max(160, this.width - padX - 48);
     const rows = [];
     for (const entry of state.backlog || []) {
       if (entry.speaker) {
         rows.push({
           text: `【${entry.speaker}】`,
-          color: this.assets.dialogueStyle.speakerColor(entry.speaker),
+          color: this.assets.dialogueStyle.speakerColor(entry.rawSpeaker || entry.speaker),
           voices: entry.voices,
           jumpId: entry.jumpId,
         });
@@ -1109,7 +1118,7 @@ export class SystemNnnRenderer {
           onClick: () => this.cb.onReplayVoice(row.voices[0]),
         };
         this.buttons.push(vb);
-        drawFallbackButton(ctx, vb, this.isHovered(vb), this.isHovered(vb) && this.pointerDown, true);
+        drawFallbackButton(ctx, vb, this.isHovered(vb), this.isHovered(vb) && this.pointerDown, true, this.fontFamily);
       }
       if (row.jumpId > 0) {
         const jb = {
@@ -1123,10 +1132,10 @@ export class SystemNnnRenderer {
           onClick: () => this.cb.onBacklogJump(row.jumpId),
         };
         this.buttons.push(jb);
-        drawFallbackButton(ctx, jb, this.isHovered(jb), this.isHovered(jb) && this.pointerDown, true);
+        drawFallbackButton(ctx, jb, this.isHovered(jb), this.isHovered(jb) && this.pointerDown, true, this.fontFamily);
       }
       if (row.text) {
-        ctx.font = `500 ${font}px ${FONT_FAMILY}`;
+        ctx.font = `${this.bodyFontWeight} ${font}px ${this.fontFamily}`;
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
         drawTextShadowed(ctx, row.text, padX, ry + 2, row.color);
@@ -1159,8 +1168,8 @@ export class SystemNnnRenderer {
       },
     };
     this.buttons.push(upBtn, dnBtn);
-    drawFallbackButton(ctx, upBtn, this.isHovered(upBtn), this.isHovered(upBtn) && this.pointerDown, upBtn.enabled);
-    drawFallbackButton(ctx, dnBtn, this.isHovered(dnBtn), this.isHovered(dnBtn) && this.pointerDown, dnBtn.enabled);
+    drawFallbackButton(ctx, upBtn, this.isHovered(upBtn), this.isHovered(upBtn) && this.pointerDown, upBtn.enabled, this.fontFamily);
+    drawFallbackButton(ctx, dnBtn, this.isHovered(dnBtn), this.isHovered(dnBtn) && this.pointerDown, dnBtn.enabled, this.fontFamily);
 
     this.addBackButton(ctx, cfg.has("BackFileName") ? cfg : this.assets.load, elapsed, () => this.cb.onCloseOverlay());
   }
@@ -1184,7 +1193,7 @@ export class SystemNnnRenderer {
 
     ctx.save();
     ctx.fillStyle = "#eef2ff";
-    ctx.font = `700 22px ${FONT_FAMILY}`;
+    ctx.font = `700 22px ${this.fontFamily}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillText("环境设定", 32, 22);
@@ -1205,7 +1214,7 @@ export class SystemNnnRenderer {
       const def = sliderDefs[i];
       const ry = 76 + i * 48;
       ctx.fillStyle = "#dbe4f8";
-      ctx.font = `600 16px ${FONT_FAMILY}`;
+      ctx.font = `600 16px ${this.fontFamily}`;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       ctx.fillText(def.label, sx - 20, ry + 12);
@@ -1266,7 +1275,7 @@ export class SystemNnnRenderer {
         onClick: () => this.cb.onSetParam(swDef.id, swDef.on ? 0 : 1),
       };
       this.buttons.push(btn);
-      drawFallbackButton(ctx, btn, this.isHovered(btn), this.isHovered(btn) && this.pointerDown, true);
+      drawFallbackButton(ctx, btn, this.isHovered(btn), this.isHovered(btn) && this.pointerDown, true, this.fontFamily);
     }
     ctx.restore();
 
@@ -1302,7 +1311,7 @@ export class SystemNnnRenderer {
         },
       };
       this.buttons.push(closeBtn);
-      drawFallbackButton(ctx, closeBtn, this.isHovered(closeBtn), this.isHovered(closeBtn) && this.pointerDown, true);
+      drawFallbackButton(ctx, closeBtn, this.isHovered(closeBtn), this.isHovered(closeBtn) && this.pointerDown, true, this.fontFamily);
       return;
     }
 
@@ -1310,7 +1319,7 @@ export class SystemNnnRenderer {
     ctx.fillRect(0, 0, this.width, this.height);
     ctx.save();
     ctx.fillStyle = "#eef2ff";
-    ctx.font = `700 22px ${FONT_FAMILY}`;
+    ctx.font = `700 22px ${this.fontFamily}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillText("鉴赏模式", 28, 20);
@@ -1339,7 +1348,7 @@ export class SystemNnnRenderer {
         },
       };
       this.buttons.push(btn);
-      drawFallbackButton(ctx, btn, active || this.isHovered(btn), this.isHovered(btn) && this.pointerDown, true);
+      drawFallbackButton(ctx, btn, active || this.isHovered(btn), this.isHovered(btn) && this.pointerDown, true, this.fontFamily);
     }
 
     if (this.galleryTab === "CG") {
@@ -1370,14 +1379,14 @@ export class SystemNnnRenderer {
           },
         };
         this.buttons.push(btn);
-        drawFallbackButton(ctx, btn, this.isHovered(btn), this.isHovered(btn) && this.pointerDown, true);
+        drawFallbackButton(ctx, btn, this.isHovered(btn), this.isHovered(btn) && this.pointerDown, true, this.fontFamily);
       }
       if (pages > 1) {
         const pBtn = {id: "g_prev", x: 40, y: this.height - 54, w: 92, h: 36, label: "上一页", enabled: this.galleryPage > 0, onClick: () => { this.galleryPage -= 1; }};
         const nBtn = {id: "g_next", x: 144, y: this.height - 54, w: 92, h: 36, label: "下一页", enabled: this.galleryPage + 1 < pages, onClick: () => { this.galleryPage += 1; }};
         this.buttons.push(pBtn, nBtn);
-        drawFallbackButton(ctx, pBtn, this.isHovered(pBtn), false, pBtn.enabled);
-        drawFallbackButton(ctx, nBtn, this.isHovered(nBtn), false, nBtn.enabled);
+        drawFallbackButton(ctx, pBtn, this.isHovered(pBtn), false, pBtn.enabled, this.fontFamily);
+        drawFallbackButton(ctx, nBtn, this.isHovered(nBtn), false, nBtn.enabled, this.fontFamily);
       }
     } else {
       const perPage = 10;
@@ -1401,7 +1410,7 @@ export class SystemNnnRenderer {
           },
         };
         this.buttons.push(btn);
-        drawFallbackButton(ctx, btn, this.playingBgm === tr.index || this.isHovered(btn), false, true);
+        drawFallbackButton(ctx, btn, this.playingBgm === tr.index || this.isHovered(btn), false, true, this.fontFamily);
       }
       const stopBtn = {
         id: "bgm_stop",
@@ -1418,13 +1427,13 @@ export class SystemNnnRenderer {
         },
       };
       this.buttons.push(stopBtn);
-      drawFallbackButton(ctx, stopBtn, this.isHovered(stopBtn), false, stopBtn.enabled);
+      drawFallbackButton(ctx, stopBtn, this.isHovered(stopBtn), false, stopBtn.enabled, this.fontFamily);
       if (pages > 1) {
         const pBtn = {id: "b_prev", x: 40, y: this.height - 54, w: 92, h: 36, label: "上一页", enabled: this.galleryPage > 0, onClick: () => { this.galleryPage -= 1; }};
         const nBtn = {id: "b_next", x: 144, y: this.height - 54, w: 92, h: 36, label: "下一页", enabled: this.galleryPage + 1 < pages, onClick: () => { this.galleryPage += 1; }};
         this.buttons.push(pBtn, nBtn);
-        drawFallbackButton(ctx, pBtn, this.isHovered(pBtn), false, pBtn.enabled);
-        drawFallbackButton(ctx, nBtn, this.isHovered(nBtn), false, nBtn.enabled);
+        drawFallbackButton(ctx, pBtn, this.isHovered(pBtn), false, pBtn.enabled, this.fontFamily);
+        drawFallbackButton(ctx, nBtn, this.isHovered(nBtn), false, nBtn.enabled, this.fontFamily);
       }
     }
 
@@ -1469,7 +1478,7 @@ export class SystemNnnRenderer {
       };
       this.buttons.push(btn);
       const hovered = this.isHovered(btn);
-      drawGameButton(ctx, btn, hovered, hovered && this.pointerDown, btn.enabled, elapsed);
+      drawGameButton(ctx, btn, hovered, hovered && this.pointerDown, btn.enabled, elapsed, this.fontFamily);
       visibleIdx += 1;
     }
   }
@@ -1481,7 +1490,7 @@ export class SystemNnnRenderer {
     ctx.fillRect(0, 0, this.width, this.height);
     ctx.save();
     ctx.fillStyle = "#eef2ff";
-    ctx.font = `700 20px ${FONT_FAMILY}`;
+    ctx.font = `700 20px ${this.fontFamily}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillText(`模式 ${modal.mode}  (${modal.page + 1}/${Math.max(1, modal.pages)})`, 28, 20);
@@ -1503,7 +1512,7 @@ export class SystemNnnRenderer {
         onClick: () => this.cb.onModalAction(modal.request, 1, row.id),
       };
       this.buttons.push(btn);
-      drawFallbackButton(ctx, btn, this.isHovered(btn), this.isHovered(btn) && this.pointerDown, enabled);
+      drawFallbackButton(ctx, btn, this.isHovered(btn), this.isHovered(btn) && this.pointerDown, enabled, this.fontFamily);
     }
     const backBtn = {
       id: "modal_back",
@@ -1516,7 +1525,7 @@ export class SystemNnnRenderer {
       onClick: () => this.cb.onModalAction(modal.request, 0, 0),
     };
     this.buttons.push(backBtn);
-    drawFallbackButton(ctx, backBtn, this.isHovered(backBtn), false, true);
+    drawFallbackButton(ctx, backBtn, this.isHovered(backBtn), false, true, this.fontFamily);
   }
 
   renderConfirmModal(ctx, nowMs) {
@@ -1536,13 +1545,13 @@ export class SystemNnnRenderer {
     ctx.stroke();
 
     ctx.fillStyle = "#f2f6ff";
-    ctx.font = `700 20px ${FONT_FAMILY}`;
+    ctx.font = `700 20px ${this.fontFamily}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     ctx.fillText(m.title || "确认", m.x + m.w / 2, m.y + 22);
 
     ctx.fillStyle = "#cfd9ef";
-    ctx.font = `500 16px ${FONT_FAMILY}`;
+    ctx.font = `500 16px ${this.fontFamily}`;
     ctx.fillText(m.message || "", m.x + m.w / 2, m.y + 66, m.w - 36);
     ctx.restore();
 
@@ -1567,13 +1576,13 @@ export class SystemNnnRenderer {
       onClick: m.onCancel,
     };
     this.buttons.push(okBtn, cancelBtn);
-    drawFallbackButton(ctx, okBtn, this.isHovered(okBtn), this.isHovered(okBtn) && this.pointerDown, true);
-    drawFallbackButton(ctx, cancelBtn, this.isHovered(cancelBtn), this.isHovered(cancelBtn) && this.pointerDown, true);
+    drawFallbackButton(ctx, okBtn, this.isHovered(okBtn), this.isHovered(okBtn) && this.pointerDown, true, this.fontFamily);
+    drawFallbackButton(ctx, cancelBtn, this.isHovered(cancelBtn), this.isHovered(cancelBtn) && this.pointerDown, true, this.fontFamily);
   }
 
   renderToast(ctx, text) {
     ctx.save();
-    ctx.font = `600 15px ${FONT_FAMILY}`;
+    ctx.font = `600 15px ${this.fontFamily}`;
     const tw = Math.min(this.width - 40, ctx.measureText(text).width + 36);
     const tx = Math.round((this.width - tw) / 2);
     const ty = 18;
@@ -1615,7 +1624,7 @@ export class SystemNnnRenderer {
     };
     this.buttons.push(btn);
     const hovered = this.isHovered(btn);
-    drawGameButton(ctx, btn, hovered, hovered && this.pointerDown, true, elapsed);
+    drawGameButton(ctx, btn, hovered, hovered && this.pointerDown, true, elapsed, this.fontFamily);
   }
 
   isHovered(btn) {

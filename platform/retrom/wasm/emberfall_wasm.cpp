@@ -582,6 +582,8 @@ EMSCRIPTEN_KEEPALIVE int nnn_frame_details_json(std::uintptr_t handle) {
         j += b64_encode(g.append_prefix());
         j += "\",\"messageId\":";
         j += std::to_string(line.message_id);
+        j += ",\"tableIndex\":";
+        j += std::to_string(line.table_index);
         j += ",\"windowType\":";
         j += std::to_string(line.window_type);
         j += ",\"fontType\":";
