@@ -135,10 +135,12 @@ export async function create(options) {
     });
     void ready.catch(() => {});
 
-    const font = await fetch(options.fontURL).then(response => {
-      if (!response.ok) throw new Error("SYSTEMNNN_FONT_LOAD_FAILED");
-      return response.arrayBuffer();
-    });
+    const font = typeof options.loadFont === "function"
+      ? null
+      : await fetch(options.fontURL).then(response => {
+          if (!response.ok) throw new Error("SYSTEMNNN_FONT_LOAD_FAILED");
+          return response.arrayBuffer();
+        });
     audio = await openAudio(options.audioWorkletURL);
     disposeInput = attachInput(
       canvas,
@@ -146,7 +148,7 @@ export async function create(options) {
       () => audio.resume().catch(failure),
     );
     const offscreen = canvas.transferControlToOffscreen();
-    const transfer = [offscreen, font, ...(textHook ? [textHook] : []), audio.port];
+    const transfer = [offscreen, ...(font ? [font] : []), ...(textHook ? [textHook] : []), audio.port];
     worker.postMessage(
       {
         type: "start",
@@ -164,6 +166,27 @@ export async function create(options) {
       },
       transfer,
     );
+
+    if (typeof options.loadFont === "function") {
+      Promise.resolve()
+        .then(() => options.loadFont())
+        .then(loaded => {
+          if (stopped || !loaded) return;
+          const bytes = loaded instanceof Uint8Array
+            ? loaded
+            : ArrayBuffer.isView(loaded)
+              ? new Uint8Array(loaded.buffer, loaded.byteOffset, loaded.byteLength)
+              : loaded instanceof ArrayBuffer
+                ? new Uint8Array(loaded)
+                : null;
+          if (!bytes || bytes.byteLength === 0) return;
+          const copy = bytes.slice();
+          worker.postMessage({type: "hostFont", font: copy.buffer}, [copy.buffer]);
+        })
+        .catch(() => {
+          // Optional deferred CJK host font failure must not crash a running session.
+        });
+    }
 
     await ready;
     readyState = true;
