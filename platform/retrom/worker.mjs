@@ -1557,6 +1557,22 @@ async function captureScreenshot() {
   return {kind: "rgba", width, height, buffer: copy.buffer};
 }
 
+async function registerHostFont(fontBuffer) {
+  if (!fontBuffer || typeof FontFace !== "function" || !self.fonts) {
+    return false;
+  }
+  try {
+    const hostFontBytes = new Uint8Array(fontBuffer);
+    const hostProbe = probeSfntFont(hostFontBytes);
+    const face = new FontFace(HOST_FONT_FAMILY, hostFontBytes, hostProbe.fontFaceDescriptors);
+    await face.load();
+    self.fonts.add(face);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function start(message) {
   stateBuf = new Int32Array(message.shared, 0, 4);
   dataBuf = new Uint8Array(message.shared, 16);
@@ -1567,15 +1583,7 @@ async function start(message) {
 
   // Register bundled host CJK font inside the Worker with variable `wght` axis descriptors
   // so regular text pins to wght=400.0 instead of Thin default (100.0) or faux-bold.
-  if (message.font && typeof FontFace === "function" && self.fonts) {
-    try {
-      const hostFontBytes = new Uint8Array(message.font);
-      const hostProbe = probeSfntFont(hostFontBytes);
-      const face = new FontFace(HOST_FONT_FAMILY, hostFontBytes, hostProbe.fontFaceDescriptors);
-      await face.load();
-      self.fonts.add(face);
-    } catch {}
-  }
+  await registerHostFont(message.font);
 
   globalThis.nnnEncodeFilenameCp932 = encodeCp932Filename;
 
@@ -1681,6 +1689,12 @@ globalThis.onmessage = async event => {
       await start(message);
     } catch (error) {
       fail(error);
+    }
+    return;
+  }
+  if (message.type === "hostFont") {
+    if (await registerHostFont(message.font) && renderer && !stopped) {
+      renderer.render(buildRenderState(), performance.now());
     }
     return;
   }
